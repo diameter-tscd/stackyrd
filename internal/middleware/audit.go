@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("audit", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("audit", 90, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		ac := defaultAuditConfig
 		ac.Logger = logger
 		if len(cfg.Audit.SkipPaths) > 0 {
@@ -33,7 +33,7 @@ var defaultAuditConfig = AuditConfig{
 	LogRequestBody:   false,
 	LogHeaders:       false,
 	SensitiveHeaders: []string{"Authorization", "Cookie", "Set-Cookie"},
-	SkipPaths:        []string{"/health", "/health/infrastructure"},
+	SkipPaths:        []string{"/health", "/health/dependencies", "/livez", "/readyz"},
 }
 
 func AuditWithConfig(l *logger.Logger) echo.MiddlewareFunc {
@@ -72,19 +72,39 @@ func Audit(config AuditConfig, l *logger.Logger) echo.MiddlewareFunc {
 
 			var kv [24]any
 			n := 0
-			kv[n] = "method"; kv[n+1] = c.Request().Method; n += 2
-			kv[n] = "path"; kv[n+1] = path; n += 2
-			kv[n] = "query"; kv[n+1] = query; n += 2
-			kv[n] = "status"; kv[n+1] = statusCode; n += 2
-			kv[n] = "latency"; kv[n+1] = latency.String(); n += 2
-			kv[n] = "client_ip"; kv[n+1] = c.RealIP(); n += 2
-			kv[n] = "user_agent"; kv[n+1] = c.Request().UserAgent(); n += 2
-			kv[n] = "request_id"; kv[n+1] = c.Response().Header().Get("X-Request-ID"); n += 2
+			kv[n] = "method"
+			kv[n+1] = c.Request().Method
+			n += 2
+			kv[n] = "path"
+			kv[n+1] = path
+			n += 2
+			kv[n] = "query"
+			kv[n+1] = query
+			n += 2
+			kv[n] = "status"
+			kv[n+1] = statusCode
+			n += 2
+			kv[n] = "latency"
+			kv[n+1] = latency.String()
+			n += 2
+			kv[n] = "client_ip"
+			kv[n+1] = c.RealIP()
+			n += 2
+			kv[n] = "user_agent"
+			kv[n+1] = c.Request().UserAgent()
+			n += 2
+			kv[n] = "request_id"
+			kv[n+1] = c.Response().Header().Get("X-Request-ID")
+			n += 2
 			if userID := c.Get("user_id"); userID != nil {
-				kv[n] = "user_id"; kv[n+1] = userID; n += 2
+				kv[n] = "user_id"
+				kv[n+1] = userID
+				n += 2
 			}
 			if username := c.Get("username"); username != nil {
-				kv[n] = "username"; kv[n+1] = username; n += 2
+				kv[n] = "username"
+				kv[n+1] = username
+				n += 2
 			}
 			if config.LogHeaders {
 				headers := make(map[string]string, len(c.Request().Header))
@@ -94,7 +114,9 @@ func Audit(config AuditConfig, l *logger.Logger) echo.MiddlewareFunc {
 					}
 					headers[name] = strings.Join(values, ",")
 				}
-				kv[n] = "headers"; kv[n+1] = headers; n += 2
+				kv[n] = "headers"
+				kv[n+1] = headers
+				n += 2
 			}
 
 			if statusCode >= 500 {

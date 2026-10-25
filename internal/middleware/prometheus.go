@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("prometheus", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("prometheus", 110, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		return Prometheus(), nil
 	})
 }

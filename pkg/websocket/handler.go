@@ -55,9 +55,9 @@ type Hub struct {
 
 // Message represents a WebSocket message
 type Message struct {
-	Type    string      `json:"type"`
-	Payload any `json:"payload"`
-	Room    string      `json:"room,omitempty"`
+	Type    string `json:"type"`
+	Payload any    `json:"payload"`
+	Room    string `json:"room,omitempty"`
 }
 
 // NewHub creates a new WebSocket hub
@@ -157,6 +157,8 @@ func (h *Hub) ConnectedClients() int {
 // HandleWebSocket handles WebSocket connections
 func HandleWebSocket(hub *Hub) echo.HandlerFunc {
 	return func(c echo.Context) error {
+		// The server-wide WriteTimeout must not kill long-lived WebSockets.
+		_ = http.NewResponseController(c.Response()).SetWriteDeadline(time.Time{})
 		conn, err := upgrader.Upgrade(c.Response().Writer, c.Request(), nil)
 		if err != nil {
 			log.Printf("WebSocket upgrade error: %v", err)

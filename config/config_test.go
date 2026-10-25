@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,5 +45,45 @@ func TestSaveThemeNoFile(t *testing.T) {
 	viper.Reset()
 	if err := SaveTheme("ocean_blue"); err == nil {
 		t.Fatal("expected error when no config file is loaded")
+	}
+}
+
+func TestSecretsAreNotSerialized(t *testing.T) {
+	cfg := Config{
+		Auth: AuthConfig{Type: "apikey", Secret: "AUTH_SECRET_VALUE"},
+		MCP:  MCPConfig{Enabled: true, Token: "MCP_TOKEN_VALUE"},
+		Redis: RedisConfig{
+			Password: "REDIS_PASSWORD_VALUE",
+		},
+		Postgres: PostgresConfig{Connections: []PostgresConnectionConfig{
+			{Password: "PG_PASSWORD_VALUE"},
+		}},
+		MinIO: MinIOConfig{
+			AccessKeyID:     "MINIO_ACCESS_VALUE",
+			SecretAccessKey: "MINIO_SECRET_VALUE",
+		},
+		Grafana: GrafanaConfig{
+			APIKey:   "GRAFANA_KEY_VALUE",
+			Password: "GRAFANA_PASSWORD_VALUE",
+		},
+		Webhook: WebhookConfig{Secret: "WEBHOOK_SECRET_VALUE"},
+		Encryption: EncryptionConfig{
+			Key: "ENCRYPTION_KEY_VALUE",
+		},
+	}
+
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"AUTH_SECRET_VALUE", "MCP_TOKEN_VALUE", "REDIS_PASSWORD_VALUE",
+		"PG_PASSWORD_VALUE", "MINIO_ACCESS_VALUE", "MINIO_SECRET_VALUE",
+		"GRAFANA_KEY_VALUE", "GRAFANA_PASSWORD_VALUE", "WEBHOOK_SECRET_VALUE",
+		"ENCRYPTION_KEY_VALUE",
+	} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("serialized config leaked %q: %s", secret, data)
+		}
 	}
 }

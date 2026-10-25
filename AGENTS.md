@@ -13,6 +13,7 @@ docker compose up       # Full dev stack (Redis, PG, Kafka, Mongo, Grafana, MinI
 cd scripts && go build -o yrd . # Build CLI (output: scripts/yrd)
 ./scripts/yrd init # Rename project + onboarding menu (build, docker, pkg, swagger)
 ./scripts/yrd build # Build server binary (output: dist/stackyrd)
+./scripts/yrd doctor # Check config, secrets, ports, and enabled backends
 ```
 
 ## Patterns

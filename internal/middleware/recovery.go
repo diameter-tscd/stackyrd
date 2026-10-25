@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("recovery", func(cfg *config.Config, log *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("recovery", 10, func(cfg *config.Config, log *logger.Logger) (echo.MiddlewareFunc, error) {
 		response.SetTraceDebug(cfg.App.Debug)
 		return Recovery(log), nil
 	})

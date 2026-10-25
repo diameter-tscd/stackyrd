@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("ratelimit", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("ratelimit", 60, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		mcpEndpoint := cfg.MCP.Endpoint
 		if mcpEndpoint == "" {
 			mcpEndpoint = "/mcp"

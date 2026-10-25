@@ -23,6 +23,16 @@ swagger:
 
 Access at: `http://localhost:8080/swagger/index.html`
 
+## Framework Endpoints
+
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| GET | `/livez` | exempt | Liveness. Always `200` while the process is alive. |
+| GET | `/readyz` | exempt | Readiness. `200` when infra health checks finish, else `503 NOT_READY`. |
+| GET | `/health` | exempt | Informational snapshot: `status: ok|initializing`, per-component status, progress. Always `200`. |
+| GET | `/health/dependencies` | exempt | Dependency inventory. |
+| GET | `/api/v1/config` | required | Runtime config with secrets omitted and `secrets_redacted: true`. |
+
 ## Annotations
 
 Add annotations directly above handler functions:

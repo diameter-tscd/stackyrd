@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("swagger", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("swagger", 120, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		return nil, nil
 	})
 }

@@ -8,8 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
 )
 
@@ -24,6 +26,14 @@ var (
 	saveThemeMu       sync.Mutex
 	saveThemeLast     time.Time
 	saveThemeDebounce = 100 * time.Millisecond
+
+	watchOnce sync.Once
+	watchErr  error
+
+	hotReloadDisabled atomic.Bool
+
+	watchersMu sync.RWMutex
+	watchers   []func(*Config)
 )
 
 func setupViperDefaults() {
@@ -54,6 +64,12 @@ func setupViperDefaults() {
 	viper.SetDefault("swagger.base_path", "/swagger")
 	viper.SetDefault("metrics.enabled", false)
 	viper.SetDefault("metrics.path", "/metrics")
+	viper.SetDefault("tracing.enabled", false)
+	viper.SetDefault("tracing.endpoint", "localhost:4318")
+	viper.SetDefault("tracing.insecure", true)
+	viper.SetDefault("tracing.sample_ratio", 1.0)
+	viper.SetDefault("tracing.service_name", "")
+	viper.SetDefault("tracing.logs_enabled", true)
 	viper.SetDefault("webhook.enabled", false)
 	viper.SetDefault("webhook.timeout_seconds", 30)
 	viper.SetDefault("webhook.max_retries", 3)
@@ -100,8 +116,18 @@ type Config struct {
 	Cron       CronConfig       `mapstructure:"cron"`
 	MinIO      MinIOConfig      `mapstructure:"minio"`
 	Encryption EncryptionConfig `mapstructure:"encryption"`
+	Tracing    TracingConfig    `mapstructure:"tracing"`
 	Log        LogConfig        `mapstructure:"log"`
 	Audit      AuditConfig      `mapstructure:"audit"`
+}
+
+type TracingConfig struct {
+	Enabled     bool    `mapstructure:"enabled"`
+	Endpoint    string  `mapstructure:"endpoint"`
+	Insecure    bool    `mapstructure:"insecure"`
+	SampleRatio float64 `mapstructure:"sample_ratio"`
+	ServiceName string  `mapstructure:"service_name"`
+	LogsEnabled bool    `mapstructure:"logs_enabled"`
 }
 
 type LogConfig struct {
@@ -133,7 +159,7 @@ func (m MiddlewareConfig) IsEnabled(middlewareName string) bool {
 type WebhookConfig struct {
 	Enabled    bool              `mapstructure:"enabled"`
 	URL        string            `mapstructure:"url"`
-	Secret     string            `mapstructure:"secret"`
+	Secret     string            `mapstructure:"secret" json:"-"`
 	Timeout    int               `mapstructure:"timeout_seconds"`
 	MaxRetries int               `mapstructure:"max_retries"`
 	Headers    map[string]string `mapstructure:"headers"`
@@ -143,7 +169,7 @@ type WebhookConfig struct {
 type MCPConfig struct {
 	Enabled                      bool     `mapstructure:"enabled"`
 	Endpoint                     string   `mapstructure:"endpoint"`
-	Token                        string   `mapstructure:"token"`
+	Token                        string   `mapstructure:"token" json:"-"`
 	AllowedOrigins               []string `mapstructure:"allowed_origins"`
 	RateLimitEnabled             bool     `mapstructure:"rate_limit_enabled"`
 	RateLimitIP                  int      `mapstructure:"rate_limit_ip"`
@@ -167,8 +193,8 @@ type MCPConfig struct {
 type MinIOConfig struct {
 	Enabled         bool   `mapstructure:"enabled"`
 	Endpoint        string `mapstructure:"endpoint"`
-	AccessKeyID     string `mapstructure:"access_key_id"`
-	SecretAccessKey string `mapstructure:"secret_access_key"`
+	AccessKeyID     string `mapstructure:"access_key_id" json:"-"`
+	SecretAccessKey string `mapstructure:"secret_access_key" json:"-"`
 	UseSSL          bool   `mapstructure:"use_ssl"`
 	BucketName      string `mapstructure:"bucket_name"`
 }
@@ -190,7 +216,7 @@ type CronConfig struct {
 type EncryptionConfig struct {
 	Enabled             bool   `mapstructure:"enabled"`
 	Algorithm           string `mapstructure:"algorithm"`
-	Key                 string `mapstructure:"key"`
+	Key                 string `mapstructure:"key" json:"-"`
 	RotateKeys          bool   `mapstructure:"rotate_keys"`
 	KeyRotationInterval string `mapstructure:"key_rotation_interval"`
 }
@@ -206,15 +232,15 @@ type TUIConfig struct {
 }
 
 type AppConfig struct {
-	Name         string `mapstructure:"name"`
-	Version      string `mapstructure:"version"`
-	Debug        bool   `mapstructure:"debug"`
-	Env          string `mapstructure:"env"`
-	BannerPath   string `mapstructure:"banner_path"`
-	StartupDelay int    `mapstructure:"startup_delay"`
-	QuietStartup bool   `mapstructure:"quiet_startup"`
-	EnableTUI    bool   `mapstructure:"enable_tui"`
-	Theme        string `mapstructure:"theme"`
+	Name         string    `mapstructure:"name"`
+	Version      string    `mapstructure:"version"`
+	Debug        bool      `mapstructure:"debug"`
+	Env          string    `mapstructure:"env"`
+	BannerPath   string    `mapstructure:"banner_path"`
+	StartupDelay int       `mapstructure:"startup_delay"`
+	QuietStartup bool      `mapstructure:"quiet_startup"`
+	EnableTUI    bool      `mapstructure:"enable_tui"`
+	Theme        string    `mapstructure:"theme"`
 	TUI          TUIConfig `mapstructure:"tui"`
 }
 
@@ -236,13 +262,13 @@ func (s ServicesConfig) IsEnabled(serviceName string) bool {
 
 type AuthConfig struct {
 	Type   string `mapstructure:"type"`
-	Secret string `mapstructure:"secret"`
+	Secret string `mapstructure:"secret" json:"-"`
 }
 
 type RedisConfig struct {
 	Enabled  bool   `mapstructure:"enabled"`
 	Address  string `mapstructure:"address"`
-	Password string `mapstructure:"password"`
+	Password string `mapstructure:"password" json:"-"`
 	DB       int    `mapstructure:"db"`
 }
 
@@ -259,7 +285,7 @@ type PostgresConnectionConfig struct {
 	Host            string `mapstructure:"host"`
 	Port            int    `mapstructure:"port"`
 	User            string `mapstructure:"user"`
-	Password        string `mapstructure:"password"`
+	Password        string `mapstructure:"password" json:"-"`
 	DBName          string `mapstructure:"dbname"`
 	SSLMode         string `mapstructure:"sslmode"`
 	MaxOpenConns    int    `mapstructure:"max_open_conns"`
@@ -292,9 +318,9 @@ type MetricsConfig struct {
 type GrafanaConfig struct {
 	Enabled  bool   `mapstructure:"enabled"`
 	URL      string `mapstructure:"url"`
-	APIKey   string `mapstructure:"api_key"`
+	APIKey   string `mapstructure:"api_key" json:"-"`
 	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password"`
+	Password string `mapstructure:"password" json:"-"`
 }
 
 // LoadConfig loads configuration from local file or URL
@@ -374,6 +400,7 @@ func LoadConfigWithURL(configURL string) (*Config, error) {
 	if err := utils.LoadConfigFromURL(configURL); err != nil {
 		return nil, fmt.Errorf("failed to load config from URL: %w", err)
 	}
+	hotReloadDisabled.Store(true)
 
 	var cfg Config
 	if err := viper.Unmarshal(&cfg); err != nil {
@@ -386,6 +413,68 @@ func LoadConfigWithURL(configURL string) (*Config, error) {
 	configCacheMu.Unlock()
 
 	return &cfg, nil
+}
+
+// WatchConfig starts a single viper file watcher (no-op when the active config
+// came from a URL) and invokes fn on every successful reload. The cached config
+// is refreshed before callbacks run, so config.LoadConfig() returns fresh data.
+func WatchConfig(fn func(*Config)) error {
+	if fn != nil {
+		watchersMu.Lock()
+		watchers = append(watchers, fn)
+		watchersMu.Unlock()
+	}
+	watchOnce.Do(func() { watchErr = startConfigWatch() })
+	return watchErr
+}
+
+func startConfigWatch() error {
+	if hotReloadDisabled.Load() {
+		return nil
+	}
+	viperMu.Lock()
+	defer viperMu.Unlock()
+
+	setupViperDefaults()
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	viper.AddConfigPath(".")
+	viper.AddConfigPath("./config")
+
+	if err := viper.ReadInConfig(); err != nil {
+		var notFound viper.ConfigFileNotFoundError
+		if errors.As(err, &notFound) {
+			return nil
+		}
+		return fmt.Errorf("config watch: read config: %w", err)
+	}
+	if viper.ConfigFileUsed() == "" {
+		return nil
+	}
+
+	viper.OnConfigChange(func(_ fsnotify.Event) {
+		var cfg Config
+		if err := viper.Unmarshal(&cfg); err != nil {
+			return
+		}
+		if err := cfg.Validate(); err != nil {
+			return
+		}
+
+		configCacheMu.Lock()
+		configCache = &cfg
+		configCacheTime = time.Now()
+		configCacheMu.Unlock()
+
+		watchersMu.RLock()
+		fns := append([]func(*Config){}, watchers...)
+		watchersMu.RUnlock()
+		for _, w := range fns {
+			go w(&cfg)
+		}
+	})
+	viper.WatchConfig()
+	return nil
 }
 
 // SaveTheme persists app.theme back to the local config file so a runtime
@@ -441,7 +530,6 @@ func SaveTheme(name string) error {
 		comment := ""
 		if c := strings.Index(trimmed, "#"); c >= 0 {
 			comment = " " + trimmed[c:]
-			trimmed = trimmed[:c]
 		}
 		lines[i] = strings.Repeat(" ", indent) + "theme: " + fmt.Sprintf("%q", name) + comment
 		replaced = true

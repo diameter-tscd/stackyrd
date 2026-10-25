@@ -53,6 +53,7 @@ go run cmd/app/main.go
 ./scripts/yrd swagger    # swagger docs
 ./scripts/yrd docker     # docker builder
 ./scripts/yrd build      # compile app
+./scripts/yrd doctor     # config/connectivity diagnostics
 
 ```
 

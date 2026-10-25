@@ -39,12 +39,6 @@ err := resilience.WithTimeout(func() error {
 }, 5*time.Second)
 ```
 
-## Health Checks
-
-```go
-hc := resilience.NewHealthChecker()
-hc.RegisterSimpleCheck("db", db.Ping)
-report := hc.Check(ctx)
-```
+Use `GET /readyz` (backed by `infrastructure.InfraInitManager`) for readiness instead of a resilience health checker.
 
 Combine: `cb.Execute(resilience.RetryWithContext(...))`.

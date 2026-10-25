@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("gzip", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("gzip", 100, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		return GzipMiddleware(), nil
 	})
 }

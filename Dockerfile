@@ -26,7 +26,7 @@ USER appuser
 ENV APP_QUIET_STARTUP=false
 ENV APP_ENABLE_TUI=false
 EXPOSE 8452
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s CMD wget --no-verbose --tries=1 --spider http://localhost:8452/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s CMD wget --no-verbose --tries=1 --spider http://localhost:8452/livez || exit 1
 CMD ["./stackyrd", "-env", "production"]
 
 FROM ubuntu:24.04 AS prod-slim
@@ -39,7 +39,7 @@ USER appuser
 ENV APP_QUIET_STARTUP=false
 ENV APP_ENABLE_TUI=false
 EXPOSE 8452
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s CMD wget --no-verbose --tries=1 --spider http://localhost:8452/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s CMD wget --no-verbose --tries=1 --spider http://localhost:8452/livez || exit 1
 CMD ["./stackyrd", "-env", "production"]
 
 FROM gcr.io/distroless/static:nonroot AS prod-distroless

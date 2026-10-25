@@ -77,4 +77,5 @@ cd scripts && go build -o yrd .
 ./yrd service     # scaffold new service
 ./yrd swagger     # generate OpenAPI docs
 ./yrd pkg ...     # package manager
+./yrd doctor      # config, secrets, port, and backend connectivity checks
 ```

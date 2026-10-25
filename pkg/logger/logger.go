@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,22 @@ import (
 
 	"github.com/rs/zerolog"
 )
+
+// OTelSink receives every log entry so an OpenTelemetry log exporter can
+// forward it. It lives here (instead of importing pkg/telemetry) to avoid an
+// import cycle: telemetry -> config -> utils -> logger.
+type OTelSink func(ctx context.Context, level, msg string, err error, keyvals []any)
+
+var (
+	otelSinkMu sync.RWMutex
+	otelSink   OTelSink
+)
+
+func SetOTelSink(fn OTelSink) {
+	otelSinkMu.Lock()
+	otelSink = fn
+	otelSinkMu.Unlock()
+}
 
 var themeColorFunc func(string) string
 var themeColorMu sync.RWMutex
@@ -92,6 +109,32 @@ type Logger struct {
 	quiet  bool
 	config LoggerConfig
 	extra  []io.Writer
+	ctx    context.Context
+}
+
+// WithContext returns a logger that attaches trace/span ids from ctx to
+// OpenTelemetry log records. The zerolog output is unchanged.
+func (l *Logger) WithContext(ctx context.Context) *Logger {
+	if l == nil || ctx == nil {
+		return l
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return &Logger{z: l.z, quiet: l.quiet, config: l.config, extra: l.extra, ctx: ctx}
+}
+
+func (l *Logger) emit(level, msg string, err error, keyvals []any) {
+	otelSinkMu.RLock()
+	sink := otelSink
+	otelSinkMu.RUnlock()
+	if sink == nil {
+		return
+	}
+	ctx := l.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sink(ctx, level, msg, err, keyvals)
 }
 
 // setTimeFormatOnce guards the process-wide zerolog.TimeFieldFormat write.
@@ -295,6 +338,7 @@ func (l *Logger) Info(msg string, keyvals ...any) {
 	l.mu.RLock()
 	z := l.z
 	l.mu.RUnlock()
+	l.emit("info", msg, nil, keyvals)
 	l.log(z.Info(), msg, keyvals...)
 }
 
@@ -303,6 +347,7 @@ func (l *Logger) Error(msg string, err error, keyvals ...any) {
 	l.mu.RLock()
 	z := l.z
 	l.mu.RUnlock()
+	l.emit("error", msg, err, keyvals)
 	if err != nil {
 		l.log(z.Error().Err(err), msg, keyvals...)
 	} else {
@@ -315,6 +360,7 @@ func (l *Logger) Debug(msg string, keyvals ...any) {
 	l.mu.RLock()
 	z := l.z
 	l.mu.RUnlock()
+	l.emit("debug", msg, nil, keyvals)
 	l.log(z.Debug(), msg, keyvals...)
 }
 
@@ -323,6 +369,7 @@ func (l *Logger) Warn(msg string, keyvals ...any) {
 	l.mu.RLock()
 	z := l.z
 	l.mu.RUnlock()
+	l.emit("warn", msg, nil, keyvals)
 	l.log(z.Warn(), msg, keyvals...)
 }
 
@@ -331,6 +378,7 @@ func (l *Logger) Fatal(msg string, err error) {
 	l.mu.RLock()
 	z := l.z
 	l.mu.RUnlock()
+	l.emit("fatal", msg, err, nil)
 	if err != nil {
 		z.Fatal().Err(err).Msg(msg)
 	} else {

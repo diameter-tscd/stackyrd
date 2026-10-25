@@ -30,6 +30,7 @@ middleware:
   logger: true
   permission_check: true
   cors: true
+  apikey: true        # enforced when auth.type=apikey; do not disable
   jwt: false          # Set to true if using JWT authentication
   ratelimit: true
   security: true
@@ -40,6 +41,16 @@ middleware:
 auth:
   type: "apikey"
   secret: "super-secret-key"
+
+# OpenTelemetry — traces + logs over OTLP HTTP (same collector endpoint).
+# When enabled, every pkg/logger entry is also exported as an OTel log record.
+tracing:
+  enabled: false
+  endpoint: "localhost:4318"
+  insecure: true
+  sample_ratio: 1.0
+  service_name: ""        # defaults to app.name
+  logs_enabled: true
 
 redis:
   enabled: false
@@ -152,5 +163,5 @@ log:
   compress: true
 
 audit:
-  skip_paths: ["/health", "/health/dependencies"]
+  skip_paths: ["/health", "/health/dependencies", "/livez", "/readyz"]
 

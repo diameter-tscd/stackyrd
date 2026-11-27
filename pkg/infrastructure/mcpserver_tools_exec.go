@@ -3,7 +3,10 @@ package infrastructure
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -12,78 +15,85 @@ import (
 func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	enabled := eff.execEnabled
+	enabled := eff.toolsExec || eff.execEnabled
 	timeout := eff.execTimeout
 	maxOut := eff.execMaxOutput
 	allowed := eff.execAllowed
+	allowAll := eff.execAllowAll
+	allowShellOps := eff.execAllowShellOps
+	workdirRoot := eff.execWorkdir
+	denyCmds := eff.execDenyCommands
 	eff.mu.RUnlock()
 	if !enabled {
-		return `{"error":"exec disabled — set mcp.exec_enabled=true in config.yaml"}`, true
+		return `{"error":"exec disabled — set mcp.tools.exec=true (or legacy mcp.exec_enabled=true) in config.yaml"}`, true
 	}
 	cmdStr := strings.TrimSpace(argString(args, "command"))
 	if cmdStr == "" {
 		return `{"error":"param 'command' is required"}`, true
 	}
-	if len(allowed) > 0 {
-		first := cmdStr
-		if idx := strings.IndexFunc(first, func(r rune) bool { return r == ' ' || r == ';' || r == '|' || r == '&' }); idx >= 0 {
-			first = strings.TrimSpace(first[:idx])
+	// Reject shell operators unless explicitly opted in.
+	if !allowShellOps && hasShellOps(cmdStr) {
+		return `{"error":"shell operators not allowed (; | & > < \n $() backticks); set mcp.exec_allow_shell_ops=true to enable shell syntax"}`, true
+	}
+	// Deny-list (always enforced) + allowlist (empty = deny all unless allowAll).
+	fields0 := strings.Fields(cmdStr)
+	binary := ""
+	if len(fields0) > 0 {
+		binary = fields0[0]
+	}
+	if binary != "" {
+		if _, ok := denyCmds[binary]; ok {
+			return marshalJSON(map[string]any{"error": "command denied: " + binary}), true
 		}
-		if idx := strings.LastIndex(first, "/"); idx >= 0 {
-			first = first[idx+1:]
-		}
-		if _, ok := allowed[first]; !ok {
-			if _, ok := allowed[cmdStr]; !ok {
-				return marshalJSON(map[string]any{"error": "command not allowed: " + first, "allowed": allowed, "hint": "allowed checks first token of shell expression"}), true
+		if len(allowed) == 0 {
+			if !allowAll {
+				return marshalJSON(map[string]any{"error": "command not allowed: allowlist empty; set mcp.exec_allow_all=true or mcp.exec_allowed_commands"}), true
 			}
+		} else if _, ok := allowed[binary]; !ok {
+			return marshalJSON(map[string]any{"error": "command not allowed: " + binary, "hint": "add to mcp.exec_allowed_commands or set mcp.exec_allow_all=true"}), true
 		}
 	}
 	stdinStr := argString(args, "stdin")
 	if stdinStr == "" {
 		stdinStr = argString(args, "input")
 	}
-	var shellArgs []string
-	if v, ok := args["args"]; ok {
-		switch arr := v.(type) {
-		case []any:
-			for _, e := range arr {
-				if s, ok := e.(string); ok {
-					shellArgs = append(shellArgs, s)
-				}
-			}
-		case []string:
-			shellArgs = arr
-		}
+	// Per-call timeout, clamped to [1s, 60s].
+	timeout = clampExecTimeout(args, timeout)
+	if timeout <= 0 {
+		timeout = time.Second
 	}
-	if v, ok := args["timeout"]; ok {
-		var t int
-		switch n := v.(type) {
-		case float64:
-			t = int(n)
-		case int:
-			t = n
-		case int64:
-			t = int(n)
-		}
-		if t > 0 && t <= 60 {
-			timeout = time.Duration(t) * time.Second
-		}
+	if timeout > 60*time.Second {
+		timeout = 60 * time.Second
 	}
+	// Workdir constrained to execWorkdir.
 	workdir := strings.TrimSpace(argString(args, "workdir"))
 	if workdir == "" {
-		workdir = "."
+		workdir = workdirRoot
+	}
+	absWorkdir, err := execWorkdirAbs(workdirRoot, workdir)
+	if err != nil {
+		return marshalJSON(map[string]any{"error": err.Error()}), true
+	}
+	var cmdName string
+	var cmdArgs []string
+	if runtime.GOOS == "windows" && allowShellOps {
+		cmdName = "cmd"
+		cmdArgs = append([]string{"/C", cmdStr}, shellArgsFrom(args)...)
+	} else if allowShellOps {
+		cmdName = "sh"
+		cmdArgs = append([]string{"-c", cmdStr}, shellArgsFrom(args)...)
+	} else {
+		fields := strings.Fields(cmdStr)
+		if len(fields) == 0 {
+			return `{"error":"param 'command' is required"}`, true
+		}
+		cmdName = fields[0]
+		cmdArgs = fields[1:]
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		allArgs := append([]string{"/C", cmdStr}, shellArgs...)
-		cmd = exec.CommandContext(ctx, "cmd", allArgs...)
-	} else {
-		allArgs := append([]string{"-c", cmdStr}, shellArgs...)
-		cmd = exec.CommandContext(ctx, "sh", allArgs...)
-	}
-	cmd.Dir = workdir
+	cmd := exec.CommandContext(ctx, cmdName, cmdArgs...)
+	cmd.Dir = absWorkdir
 	if stdinStr != "" {
 		cmd.Stdin = strings.NewReader(stdinStr)
 	}
@@ -91,7 +101,7 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	start := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	elapsed := time.Since(start).Round(time.Millisecond)
 	outStr := stdout.String()
 	errStr := stderr.String()
@@ -118,10 +128,10 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	}
 	result := map[string]any{
 		"command":     cmdStr,
-		"args":        shellArgs,
+		"args":        shellArgsFrom(args),
 		"stdin":       stdinStr,
-		"workdir":     workdir,
-		"shell":       true,
+		"workdir":     absWorkdir,
+		"shell":       allowShellOps,
 		"exit_code":   exitCode,
 		"stdout":      outStr,
 		"stderr":      errStr,
@@ -137,4 +147,76 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 		result["max_output"] = maxOut
 	}
 	return marshalJSON(result), exitCode != 0
+}
+
+func hasShellOps(s string) bool {
+	return strings.ContainsAny(s, ";|&><\n\r`") || strings.Contains(s, "$(")
+}
+
+func shellArgsFrom(args map[string]any) []string {
+	var out []string
+	if v, ok := args["args"]; ok {
+		switch arr := v.(type) {
+		case []any:
+			for _, e := range arr {
+				if s, ok := e.(string); ok {
+					out = append(out, s)
+				}
+			}
+		case []string:
+			out = arr
+		}
+	}
+	return out
+}
+
+func clampExecTimeout(args map[string]any, def time.Duration) time.Duration {
+	if v, ok := args["timeout"]; ok {
+		var t int
+		switch n := v.(type) {
+		case float64:
+			t = int(n)
+		case int:
+			t = n
+		case int64:
+			t = int(n)
+		}
+		if t > 0 {
+			def = time.Duration(t) * time.Second
+		}
+	}
+	return def
+}
+
+// execWorkdirAbs resolves `rel` under `root`, rejecting escapes (incl. symlinks).
+func execWorkdirAbs(root, rel string) (string, error) {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		root = "."
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	rel = filepath.Clean(rel)
+	if filepath.IsAbs(rel) {
+		rel = strings.TrimPrefix(rel, "/")
+	}
+	joined := filepath.Join(absRoot, rel)
+	absJoined, err := filepath.Abs(joined)
+	if err != nil {
+		return "", err
+	}
+	if absJoined != absRoot && !strings.HasPrefix(absJoined, absRoot+string(os.PathSeparator)) {
+		return "", fmt.Errorf("workdir escapes exec workdir: %s", rel)
+	}
+	// Reject symlink escape.
+	real, err := filepath.EvalSymlinks(absJoined)
+	if err != nil {
+		real = absJoined
+	}
+	if real != absRoot && !strings.HasPrefix(real, absRoot+string(os.PathSeparator)) {
+		return "", fmt.Errorf("workdir symlink escapes exec workdir: %s", rel)
+	}
+	return absJoined, nil
 }

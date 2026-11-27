@@ -57,18 +57,15 @@ func (m *MCPServer) toolServiceProxyResource(uri string) (string, *jsonRPCErr) {
 
 func (m *MCPServer) toolServiceProxy(args map[string]any) (string, bool) {
 	eff := m.resolveEffective()
+	eff.mu.RLock()
 	name := strings.TrimSpace(argString(args, "service"))
 	if name == "" {
+		eff.mu.RUnlock()
 		return `{"error":"param 'service' is required (wire_name or Name)"}`, true
 	}
 	method := strings.ToUpper(strings.TrimSpace(argString(args, "method")))
 	if method == "" {
 		method = "GET"
-	}
-	switch method {
-	case "GET", "POST", "PUT", "PATCH", "DELETE":
-	default:
-		return marshalJSON(map[string]any{"error": "method not allowed: " + method, "allowed": []string{"GET", "POST", "PUT", "PATCH", "DELETE"}}), true
 	}
 	sub := strings.TrimSpace(argString(args, "path"))
 	if sub == "" {
@@ -78,11 +75,13 @@ func (m *MCPServer) toolServiceProxy(args map[string]any) (string, bool) {
 	query = strings.TrimPrefix(query, "?")
 	bodyStr := argString(args, "body")
 	if len(sub) > 2048 || len(query) > 2048 {
+		eff.mu.RUnlock()
 		return `{"error":"path/query too long (max 2048)"}`, true
 	}
 	if strings.Contains(sub, "\\") || strings.Contains(sub, "\n") || strings.Contains(sub, "\r") ||
 		strings.Contains(query, "\n") || strings.Contains(query, "\r") ||
 		strings.Contains(strings.ToLower(sub), "://") {
+		eff.mu.RUnlock()
 		return `{"error":"invalid path/query"}`, true
 	}
 	if !strings.HasPrefix(sub, "/") {
@@ -92,17 +91,50 @@ func (m *MCPServer) toolServiceProxy(args map[string]any) (string, bool) {
 	if clean != "/" {
 		for _, seg := range strings.Split(strings.Trim(clean, "/"), "/") {
 			if seg == ".." || seg == "." || seg == "" {
+				eff.mu.RUnlock()
 				return `{"error":"invalid path: traversal not allowed"}`, true
 			}
 		}
 	} else {
 		clean = sub
 		if strings.Contains(clean, "..") {
+			eff.mu.RUnlock()
 			return `{"error":"invalid path: traversal not allowed"}`, true
 		}
 	}
-
-	eff.mu.RLock()
+	// Method allowlist: default GET only.
+	if len(eff.serviceCallMethods) > 0 {
+		if _, ok := eff.serviceCallMethods[method]; !ok {
+			eff.mu.RUnlock()
+			return marshalJSON(map[string]any{"error": "method not allowed: " + method, "allowed": sortedMethods(eff.serviceCallMethods)}), true
+		}
+	} else if method != "GET" {
+		eff.mu.RUnlock()
+		return marshalJSON(map[string]any{"error": "method not allowed: " + method + "; default is GET only; set mcp.service_call_allow_methods"}), true
+	}
+	// Path allowlist: empty = deny all.
+	if len(eff.serviceCallPaths) == 0 {
+		eff.mu.RUnlock()
+		return marshalJSON(map[string]any{"error": "all service_call paths denied; set mcp.service_call_allow_paths", "path": clean}), true
+	}
+	pathAllowed := false
+	for _, p := range eff.serviceCallPaths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		if clean == p || strings.HasPrefix(clean, p+"/") {
+			pathAllowed = true
+			break
+		}
+	}
+	if !pathAllowed {
+		eff.mu.RUnlock()
+		return marshalJSON(map[string]any{"error": "path not allowed: " + clean, "hint": "add to mcp.service_call_allow_paths"}), true
+	}
 	svcs := eff.services
 	port := eff.serverPort
 	eff.mu.RUnlock()
@@ -171,6 +203,9 @@ func (m *MCPServer) toolServiceProxy(args map[string]any) (string, bool) {
 				if eff.proxyCache == nil {
 					eff.proxyCache = make(map[string]proxyEntry)
 				}
+				if len(eff.proxyCache) >= 256 {
+					eff.proxyCache = make(map[string]proxyEntry)
+				}
 				eff.proxyCache[key] = proxyEntry{body: text, expiry: time.Now().Add(2 * time.Second)}
 				eff.proxyMu.Unlock()
 			}
@@ -190,8 +225,8 @@ func (m *MCPServer) doServiceProxyRequest(port, wire, method, fullPath, query, b
 	if query != "" {
 		target += "?" + query
 	}
-	if len(bodyStr) > 1<<20 {
-		return `{"error":"body exceeds 1MiB cap"}`, true
+	if len(bodyStr) > 4<<10 {
+		return `{"error":"body exceeds 4KiB cap"}`, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -204,6 +239,11 @@ func (m *MCPServer) doServiceProxyRequest(port, wire, method, fullPath, query, b
 		return marshalJSON(map[string]any{"error": err.Error(), "service": wire}), true
 	}
 	req.Header.Set("Accept", "application/json")
+	// Never forward MCP/client credentials to the proxied service.
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	req.Header.Del("X-MCP-Token")
+	req.Header.Del("X-Api-Key")
 	if reqBody != nil {
 		trimmed := bytes.TrimSpace([]byte(bodyStr))
 		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
@@ -211,9 +251,6 @@ func (m *MCPServer) doServiceProxyRequest(port, wire, method, fullPath, query, b
 		} else {
 			req.Header.Set("Content-Type", "text/plain")
 		}
-	}
-	if m.token != "" {
-		req.Header.Set("Authorization", "Bearer "+m.token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -235,4 +272,13 @@ func (m *MCPServer) doServiceProxyRequest(port, wire, method, fullPath, query, b
 		"service": wire, "method": method, "path": fullPath, "query": query,
 		"status": resp.StatusCode, "body": bodyOut, "instance_id": m.getIdentity().InstanceID,
 	}), resp.StatusCode >= 400
+}
+
+func sortedMethods(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }

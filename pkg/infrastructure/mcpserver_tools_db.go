@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +20,14 @@ func (m *MCPServer) dbLimits() (timeout time.Duration, maxRows int) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	if timeout > 60*time.Second {
+		timeout = 60 * time.Second
+	}
 	if maxRows <= 0 {
-		maxRows = 200
+		maxRows = 100
+	}
+	if maxRows > 500 {
+		maxRows = 500
 	}
 	return timeout, maxRows
 }
@@ -29,7 +36,7 @@ func (m *MCPServer) dbWriteAllowed() bool {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
 	defer eff.mu.RUnlock()
-	return eff.dbEnabled
+	return eff.dbEnabled && !eff.dbReadOnly
 }
 
 func argInt(args map[string]any, key string, def int) int {
@@ -203,7 +210,7 @@ func isReadOnlySQL(q string) (string, bool) {
 		first = first[:i]
 	}
 	switch first {
-	case "SELECT", "WITH", "EXPLAIN", "SHOW", "DESCRIBE", "DESC", "TABLE", "VALUES":
+	case "SELECT", "WITH", "EXPLAIN":
 		return core, true
 	default:
 		return "", false
@@ -218,8 +225,9 @@ func (m *MCPServer) dbPGQuery(args map[string]any) (string, bool) {
 	if len(sqlStr) > 64<<10 {
 		return `{"error":"sql exceeds 64KiB cap"}`, true
 	}
-	if _, ok := isReadOnlySQL(sqlStr); !ok {
-		return marshalJSON(map[string]any{"error": "pg_query accepts a single read-only statement (SELECT/WITH/EXPLAIN/SHOW/DESCRIBE/TABLE/VALUES); use pg_exec for writes (requires mcp.db_enabled=true)"}), true
+	core, ok := isReadOnlySQL(sqlStr)
+	if !ok {
+		return marshalJSON(map[string]any{"error": "pg_query accepts a single read-only statement (SELECT/WITH/EXPLAIN); mutating DDL/DML rejected"}), true
 	}
 	conn, connName, rpcErr := m.pgConn(argString(args, "connection"))
 	if rpcErr != nil {
@@ -235,6 +243,13 @@ func (m *MCPServer) dbPGQuery(args map[string]any) (string, bool) {
 	}
 	if limit > maxRows {
 		limit = maxRows
+	}
+	// Inject LIMIT for SELECT statements lacking one, as a row-cap backstop.
+	upper := strings.ToUpper(core)
+	if strings.HasPrefix(upper, "SELECT") &&
+		!strings.Contains(upper, " LIMIT ") && !strings.HasSuffix(upper, " LIMIT") &&
+		!strings.Contains(upper, " LIMIT\t") {
+		sqlStr = strings.TrimRight(sqlStr, ";") + " LIMIT " + strconv.Itoa(limit)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

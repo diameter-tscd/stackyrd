@@ -7,7 +7,7 @@ app:
   startup_delay: 3                # seconds to display boot screen (0 to skip)
   quiet_startup: true             # suppress console logs (TUI only, logs still go to monitoring)
   enable_tui: true                # enable fancy TUI mode (false = traditional console logging)
-  theme: "tokyonight" # TUI color theme (default, vintage_purple, vintage_dark, vintage_pinky, blue_ish, slate, charcoal_tea, pastel_light, sunflower_gold, muted_teal)
+  theme: "cursor" # TUI color theme (default, vintage_purple, vintage_dark, vintage_pinky, blue_ish, slate, charcoal_tea, pastel_light, sunflower_gold, muted_teal)
 
 server:   
   port: "8452"
@@ -143,15 +143,37 @@ mcp:
   rate_limit_time: 36000
   rate_limit_cooldowntime: 3200
   rate_limit_excludeip: ["127.0.0.1", "localhost"]
-  exec_enabled: true         # enable stackyrd_exec command executor (requires token)
+  # Privileged tool surfaces — opt-in via mcp.tools.<name> (master toggles below still honored as fallback)
+  tools:
+    exec: false        # stackyrd_exec
+    filemanager: false # stackyrd_filemanager + stackyrd://fs resources
+    db: false          # stackyrd_db queries/writes
+    service_call: false # stackyrd_service_call + stackyrd://svc resources
+    system: false      # stackyrd_system_control, identity, cluster, memory, goroutines, config, cron, build
+  exec_enabled: true         # enable stackyrd_exec command executor (requires token + tools.exec)
   exec_timeout: 10            # default timeout seconds (1-60)
   exec_max_output: 65536      # max stdout+stderr bytes
-  exec_allowed_commands: []   # [] = allow all when enabled; e.g. ["echo","ls","git","uptime","df","ps"]
-  filemanager_enabled: true   # enable stackyrd_filemanager
-  filemanager_root: "."       # sandbox root (abs or relative)
-  filemanager_max_upload: 209715200  # max upload/download bytes (200MB)
+  exec_allow_all: false       # explicit opt-in to run any command when allowlist empty
+  exec_allow_shell_ops: false # allow ; | & > < $( backticks in command (runs via sh -c)
+  exec_workdir: "."           # working directory sandbox for exec commands
+  exec_allowed_commands: []   # [] = deny all unless exec_allow_all=true; e.g. ["echo","ls","uptime","df","ps"]
+  exec_deny_commands: ["rm","mv","curl","wget","nc","ncat","python","python3","node","ruby","perl","php","sh","bash","zsh","dash","su","sudo","doas","chmod","chown","dd","mkfs","mount","umount","iptables","docker","kubectl","ssh","scp","rsync"]
+  filemanager_enabled: true   # enable stackyrd_filemanager (requires tools.filemanager)
+  filemanager_root: "var/mcp_filemanager"  # sandbox root (abs or relative); do NOT use "." in production
+  filemanager_max_upload: 20971520  # max upload/download bytes (20MB; hard cap 50MB)
   filemanager_thumbnail_max_bytes: 10485760 # max file size for thumbnail (10MB)
-  filemanager_thumbnail_size: 256     # thumbnail square px
+  filemanager_thumbnail_size: 256     # thumbnail square px (32-512)
+  filemanager_deny_paths: [".env", "config.yaml", "config.yml", "*.key", "*.pem", "*.p12", "*.jks", "secrets/", "dist/", "logs/", ".git/", "node_modules/"]
+  filemanager_read_only: false   # when true, only list/read/stat/download/thumbnail
+  db_enabled: false            # enable stackyrd_db (requires tools.db)
+  db_timeout: 10               # per-query timeout seconds (cap 60)
+  db_read_only: true           # reject pg_exec/mongo_write/redis_write unless false
+  db_max_rows: 100             # row cap (hard cap 500)
+  service_call_allow_paths: []  # empty = deny all paths; e.g. ["/api/v1/health"]
+  service_call_allow_methods: ["GET"]
+  audit_log_enabled: true     # log privileged tool calls to structured logger
+  audit_log_path: "logs/mcp_audit.log"
+  log_level: "error"            # mcp audit log verbosity: verbose|info|debug|error (default error)
   # identity env (K8s Downward API): POD_NAME/POD_IP/POD_NAMESPACE/NODE_NAME/INSTANCE_ID
   # local dev auto-generates instance_id as <hex>-<hostname>-<pid>
 

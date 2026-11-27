@@ -87,14 +87,31 @@ func setupViperDefaults() {
 	viper.SetDefault("mcp.exec_timeout", 10)
 	viper.SetDefault("mcp.exec_max_output", 65536)
 	viper.SetDefault("mcp.exec_allowed_commands", []string{})
+	viper.SetDefault("mcp.exec_allow_all", false)
+	viper.SetDefault("mcp.exec_allow_shell_ops", false)
+	viper.SetDefault("mcp.exec_workdir", ".")
+	viper.SetDefault("mcp.exec_deny_commands", []string{"rm", "mv", "curl", "wget", "nc", "ncat", "python", "python3", "node", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "su", "sudo", "doas", "chmod", "chown", "dd", "mkfs", "mount", "umount", "iptables", "docker", "kubectl", "ssh", "scp", "rsync"})
 	viper.SetDefault("mcp.filemanager_enabled", true)
-	viper.SetDefault("mcp.filemanager_root", ".")
-	viper.SetDefault("mcp.filemanager_max_upload", 209715200)
+	viper.SetDefault("mcp.filemanager_root", "var/mcp_filemanager")
+	viper.SetDefault("mcp.filemanager_max_upload", 20971520)
 	viper.SetDefault("mcp.filemanager_thumbnail_max_bytes", 10485760)
 	viper.SetDefault("mcp.filemanager_thumbnail_size", 256)
+	viper.SetDefault("mcp.filemanager_deny_paths", []string{".env", "config.yaml", "config.yml", "*.key", "*.pem", "*.p12", "*.jks", "secrets/", "dist/", "logs/", ".git/", "node_modules/"})
+	viper.SetDefault("mcp.filemanager_read_only", false)
+	viper.SetDefault("mcp.tools.exec", false)
+	viper.SetDefault("mcp.tools.filemanager", false)
+	viper.SetDefault("mcp.tools.db", false)
+	viper.SetDefault("mcp.tools.service_call", false)
+	viper.SetDefault("mcp.tools.system", false)
 	viper.SetDefault("mcp.db_enabled", false)
 	viper.SetDefault("mcp.db_timeout", 10)
-	viper.SetDefault("mcp.db_max_rows", 200)
+	viper.SetDefault("mcp.db_read_only", true)
+	viper.SetDefault("mcp.db_max_rows", 100)
+	viper.SetDefault("mcp.service_call_allow_paths", []string{})
+	viper.SetDefault("mcp.service_call_allow_methods", []string{"GET"})
+	viper.SetDefault("mcp.audit_log_enabled", true)
+	viper.SetDefault("mcp.audit_log_path", "logs/mcp_audit.log")
+	viper.SetDefault("mcp.log_level", "error")
 	viper.SetDefault("audit.skip_paths", []string{"/health", "/health/dependencies"})
 }
 
@@ -180,14 +197,36 @@ type MCPConfig struct {
 	ExecTimeout                  int      `mapstructure:"exec_timeout"`
 	ExecMaxOutput                int      `mapstructure:"exec_max_output"`
 	ExecAllowedCommands          []string `mapstructure:"exec_allowed_commands"`
+	ExecAllowAll                 bool     `mapstructure:"exec_allow_all"`
+	ExecAllowShellOps            bool     `mapstructure:"exec_allow_shell_ops"`
+	ExecWorkdir                  string   `mapstructure:"exec_workdir"`
+	ExecDenyCommands             []string `mapstructure:"exec_deny_commands"`
 	FileManagerEnabled           bool     `mapstructure:"filemanager_enabled"`
 	FileManagerRoot              string   `mapstructure:"filemanager_root"`
 	FileManagerMaxUpload         int64    `mapstructure:"filemanager_max_upload"`
 	FileManagerThumbnailMaxBytes int64    `mapstructure:"filemanager_thumbnail_max_bytes"`
 	FileManagerThumbnailSize     int      `mapstructure:"filemanager_thumbnail_size"`
+	FileManagerDenyPaths         []string `mapstructure:"filemanager_deny_paths"`
+	FileManagerReadOnly          bool     `mapstructure:"filemanager_read_only"`
+	Tools                        MCPTools `mapstructure:"tools"`
 	DBEnabled                    bool     `mapstructure:"db_enabled"`
 	DBTimeout                    int      `mapstructure:"db_timeout"`
+	DBReadOnly                   bool     `mapstructure:"db_read_only"`
 	DBMaxRows                    int      `mapstructure:"db_max_rows"`
+	ServiceCallAllowPaths        []string `mapstructure:"service_call_allow_paths"`
+	ServiceCallAllowMethods      []string `mapstructure:"service_call_allow_methods"`
+	AuditLogEnabled              bool     `mapstructure:"audit_log_enabled"`
+	AuditLogPath                 string   `mapstructure:"audit_log_path"`
+	LogLevel                     string   `mapstructure:"log_level"`
+}
+
+// MCPTools gates privileged MCP tool surfaces behind explicit opt-in flags.
+type MCPTools struct {
+	Exec          bool `mapstructure:"exec"`
+	FileManager   bool `mapstructure:"filemanager"`
+	DB            bool `mapstructure:"db"`
+	ServiceCall   bool `mapstructure:"service_call"`
+	System        bool `mapstructure:"system"`
 }
 
 type MinIOConfig struct {

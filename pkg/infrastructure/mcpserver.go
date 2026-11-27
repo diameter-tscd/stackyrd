@@ -215,7 +215,33 @@ type MCPServer struct {
 	dbEnabled bool
 	dbTimeout time.Duration
 	dbMaxRows int
+
+	// Privileged tool opt-in gates (mcp.tools.*), with master-toggle fallback.
+	toolsExec          bool
+	toolsFileManager   bool
+	toolsDB            bool
+	toolsServiceCall   bool
+	toolsSystem        bool
+	execAllowAll       bool
+	execAllowShellOps  bool
+	execWorkdir        string
+	execDenyCommands   map[string]struct{}
+	fileManagerDeny    []string
+	fileManagerReadOnly bool
+	dbReadOnly         bool
+	serviceCallPaths   []string
+	serviceCallMethods map[string]struct{}
+	auditLogEnabled    bool
+	auditLogPath       string
+	mcpLogLevel        int // threshold; 0=debug,1=info,2=warn,3=error (higher = quieter)
 }
+
+const (
+	logLevelDebug = iota
+	logLevelInfo
+	logLevelWarn
+	logLevelError
+)
 
 var (
 	mcpSingleton   *MCPServer
@@ -258,12 +284,6 @@ func (m *MCPServer) GetStatus() map[string]any {
 		excludeList = append(excludeList, k)
 	}
 	slices.Sort(excludeList)
-	allowedList := make([]string, 0, len(m.execAllowed))
-	for k := range m.execAllowed {
-		allowedList = append(allowedList, k)
-	}
-	slices.Sort(allowedList)
-	id := m.getIdentity()
 	return map[string]any{
 		"enabled":                    m.enabled,
 		"endpoint":                   m.endpoint,
@@ -288,18 +308,12 @@ func (m *MCPServer) GetStatus() map[string]any {
 		"exec_enabled":               m.execEnabled,
 		"exec_timeout_seconds":       int(m.execTimeout.Seconds()),
 		"exec_max_output":            m.execMaxOutput,
-		"exec_allowed_commands":      allowedList,
 		"filemanager_enabled":        m.fmEnabled,
-		"filemanager_root":           m.fmRoot,
 		"filemanager_max_upload":     m.fmMaxUpload,
 		"filemanager_thumbnail_max":  m.fmThumbMaxBytes,
 		"filemanager_thumbnail_size": m.fmThumbSize,
 		"db_enabled":                 m.dbEnabled,
 		"db_timeout_seconds":         int(m.dbTimeout.Seconds()),
-		"db_max_rows":                m.dbMaxRows,
-		"build":                      m.buildInfo,
-		"instance_id":                id.InstanceID,
-		"instance":                   id,
 	}
 }
 
@@ -384,7 +398,10 @@ func init() {
 		}
 		fmMax := cfg.MCP.FileManagerMaxUpload
 		if fmMax <= 0 {
-			fmMax = 209715200
+			fmMax = 20971520
+		}
+		if fmMax > 50<<20 {
+			fmMax = 50 << 20
 		}
 		if fmMax > 500<<20 {
 			fmMax = 500 << 20
@@ -418,7 +435,28 @@ func init() {
 		if abs, err := filepath.Abs(fmRoot); err == nil {
 			fmRoot = abs
 		}
-		_ = os.MkdirAll(fmRoot, 0750)
+		_ = os.MkdirAll(fmRoot, 0700)
+		denyPaths := make([]string, 0, len(cfg.MCP.FileManagerDenyPaths))
+		for _, p := range cfg.MCP.FileManagerDenyPaths {
+			p = strings.TrimSpace(p)
+			if p != "" {
+				denyPaths = append(denyPaths, p)
+			}
+		}
+		execDeny := make(map[string]struct{}, len(cfg.MCP.ExecDenyCommands))
+		for _, c := range cfg.MCP.ExecDenyCommands {
+			c = strings.TrimSpace(c)
+			if c != "" {
+				execDeny[c] = struct{}{}
+			}
+		}
+		serviceMethods := make(map[string]struct{}, len(cfg.MCP.ServiceCallAllowMethods))
+		for _, m := range cfg.MCP.ServiceCallAllowMethods {
+			m = strings.ToUpper(strings.TrimSpace(m))
+			if m != "" {
+				serviceMethods[m] = struct{}{}
+			}
+		}
 		now := time.Now()
 		srv := &MCPServer{
 			enabled:           true,
@@ -451,6 +489,23 @@ func init() {
 			dbEnabled:         cfg.MCP.DBEnabled,
 			dbTimeout:         dbTimeout,
 			dbMaxRows:         dbMaxRows,
+			toolsExec:         cfg.MCP.Tools.Exec,
+			toolsFileManager:  cfg.MCP.Tools.FileManager,
+			toolsDB:           cfg.MCP.Tools.DB,
+			toolsServiceCall:  cfg.MCP.Tools.ServiceCall,
+			toolsSystem:       cfg.MCP.Tools.System,
+			execAllowAll:      cfg.MCP.ExecAllowAll,
+			execAllowShellOps: cfg.MCP.ExecAllowShellOps,
+			execWorkdir:       strings.TrimSpace(cfg.MCP.ExecWorkdir),
+			execDenyCommands:  execDeny,
+			fileManagerDeny:   denyPaths,
+			fileManagerReadOnly: cfg.MCP.FileManagerReadOnly,
+			dbReadOnly:        cfg.MCP.DBReadOnly,
+			serviceCallPaths:  cfg.MCP.ServiceCallAllowPaths,
+			serviceCallMethods: serviceMethods,
+			auditLogEnabled:   cfg.MCP.AuditLogEnabled,
+			auditLogPath:      cfg.MCP.AuditLogPath,
+			mcpLogLevel:       parseMCPLogLevel(cfg.MCP.LogLevel),
 		}
 		mcpSingletonMu.Lock()
 		mcpSingleton = srv
@@ -1058,8 +1113,14 @@ func (m *MCPServer) handleResourcesRead(params json.RawMessage) (any, *jsonRPCEr
 	var data string
 	switch p.URI {
 	case "stackyrd://dashboard":
+		if !m.toolEnabled("stackyrd_dashboard") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://dashboard — enable mcp.tools.system"}
+		}
 		data = m.toolDashboard()
 	case "stackyrd://resources":
+		if !m.toolEnabled("stackyrd_resources") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://resources — enable mcp.tools.system"}
+		}
 		data = m.toolResources()
 	case "stackyrd://services":
 		data = m.toolServices()
@@ -1070,35 +1131,74 @@ func (m *MCPServer) handleResourcesRead(params json.RawMessage) (any, *jsonRPCEr
 	case "stackyrd://endpoints":
 		data = m.toolEndpoints()
 	case "stackyrd://app":
+		if !m.toolEnabled("stackyrd_app") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://app — enable mcp.tools.system"}
+		}
 		data = m.toolAppInfo()
 	case "stackyrd://identity":
+		if !m.toolEnabled("stackyrd_identity") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://identity — enable mcp.tools.system"}
+		}
 		data = m.toolIdentity()
 	case "stackyrd://cluster":
+		if !m.toolEnabled("stackyrd_cluster") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://cluster — enable mcp.tools.system"}
+		}
 		data = m.toolCluster()
 	case "stackyrd://memory":
+		if !m.toolEnabled("stackyrd_memory") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://memory — enable mcp.tools.system"}
+		}
 		data = m.toolMemory()
 	case "stackyrd://goroutines":
+		if !m.toolEnabled("stackyrd_goroutines") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://goroutines — enable mcp.tools.system"}
+		}
 		data = m.toolGoroutines()
 	case "stackyrd://config":
+		if !m.toolEnabled("stackyrd_config") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://config — enable mcp.tools.system"}
+		}
 		data = m.toolConfig()
 	case "stackyrd://cron":
+		if !m.toolEnabled("stackyrd_cron") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://cron — enable mcp.tools.system"}
+		}
 		data = m.toolCron()
 	case "stackyrd://build":
+		if !m.toolEnabled("stackyrd_build") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://build — enable mcp.tools.system"}
+		}
 		data = m.toolBuild()
-	case "stackyrd://fs":
+	case "stackyrd://fs", "stackyrd://fs/":
+		if !m.toolEnabled("stackyrd_filemanager") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://fs — enable mcp.tools.filemanager"}
+		}
 		data = m.toolFileManager(map[string]any{"action": "list", "path": "."})
 	case "stackyrd://svc":
+		if !m.toolEnabled("stackyrd_service_call") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://svc — enable mcp.tools.service_call"}
+		}
 		data = m.toolServiceProxyList()
 	case "stackyrd://db":
+		if !m.toolEnabled("stackyrd_db") {
+			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://db — enable mcp.tools.db"}
+		}
 		data, _ = m.toolDB(map[string]any{"action": "status"})
 	default:
 		if strings.HasPrefix(p.URI, "stackyrd://svc/") {
+			if !m.toolEnabled("stackyrd_service_call") {
+				return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://svc — enable mcp.tools.service_call"}
+			}
 			svcData, svcErr := m.toolServiceProxyResource(p.URI)
 			if svcErr != nil {
 				return nil, svcErr
 			}
 			data = svcData
 		} else if strings.HasPrefix(p.URI, "stackyrd://fs/") {
+			if !m.toolEnabled("stackyrd_filemanager") {
+				return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://fs — enable mcp.tools.filemanager"}
+			}
 			rel := strings.TrimPrefix(p.URI, "stackyrd://fs/")
 			if rel == "" {
 				rel = "."
@@ -1125,7 +1225,8 @@ func (m *MCPServer) toolDefs() []ToolDef {
 }
 
 func (m *MCPServer) buildToolDefs() []ToolDef {
-	return []ToolDef{
+	eff := m.resolveEffective()
+	defs := []ToolDef{
 		{Name: "stackyrd_health", Description: "Get stackyrd infrastructure initialization status and overall progress.", InputSchema: emptySchema()},
 		{Name: "stackyrd_services", Description: "List all registered services with their run state, wire name, and endpoints.", InputSchema: emptySchema()},
 		{Name: "stackyrd_infra", Description: "List all infrastructure components and their connection status.", InputSchema: emptySchema()},
@@ -1137,6 +1238,8 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 			"required": []string{"name"},
 		}},
 		{Name: "stackyrd_endpoints", Description: "List all registered service endpoints.", InputSchema: emptySchema()},
+	}
+	system := []ToolDef{
 		{Name: "stackyrd_uptime", Description: "Get server uptime, start time and uptime seconds.", InputSchema: emptySchema()},
 		{Name: "stackyrd_resources", Description: "Get system resources (CPU, RAM, goroutines, host, PID, memory) as in TUI sidebar Resources.", InputSchema: emptySchema()},
 		{Name: "stackyrd_middleware", Description: "List all middleware with enabled/disabled states.", InputSchema: emptySchema()},
@@ -1152,7 +1255,7 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 				"limit":  map[string]any{"type": "integer", "description": "Max goroutines to return (default 500, 0 = unlimited)."},
 			},
 		}},
-		{Name: "stackyrd_config", Description: "Read config.yaml from embed afero fs (alias config.yaml) — raw YAML + parsed view.", InputSchema: emptySchema()},
+		{Name: "stackyrd_config", Description: "Read config.yaml from embed afero fs (alias config.yaml) — raw YAML + parsed view. Sensitive values are redacted.", InputSchema: emptySchema()},
 		{Name: "stackyrd_cron", Description: "List all cron jobs with schedule, last/next run and pool status.", InputSchema: emptySchema()},
 		{Name: "stackyrd_cron_trigger", Description: "Trigger a cron job immediately by name or id (async).", InputSchema: map[string]any{
 			"type": "object",
@@ -1162,70 +1265,94 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 			},
 		}},
 		{Name: "stackyrd_build", Description: "Get build info: version, Go version, OS/arch, VCS revision and build time.", InputSchema: emptySchema()},
-		{Name: "stackyrd_exec", Description: "Execute a shell command via sh -c and return stdout/stderr/stdin (requires mcp.exec_enabled=true, token auth, allowlist + timeout).", InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"command": map[string]any{"type": "string", "description": "Shell expression (e.g. 'ls -la | grep foo', 'cat | grep bar', 'echo hello'). Executed via sh -c."},
-				"stdin":   map[string]any{"type": "string", "description": "Optional stdin piped to command (e.g. 'hello\\nworld')."},
-				"input":   map[string]any{"type": "string", "description": "Alias for stdin."},
-				"args":    map[string]any{"type": "array", "description": "Optional shell args available as $0, $1... inside command (sh -c 'echo $0' sh hello)", "items": map[string]any{"type": "string"}},
-				"timeout": map[string]any{"type": "integer", "description": "Timeout seconds (1-60, default from config mcp.exec_timeout)."},
-				"workdir": map[string]any{"type": "string", "description": "Working directory (default '.')."},
-			},
-			"required": []string{"command"},
-		}},
-		{Name: "stackyrd_filemanager", Description: "Filesystem manager: list/read/write/mkdir/stat/delete/upload/download/thumbnail (max upload 200MB, thumbnail only for small images).", InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"action":        map[string]any{"type": "string", "enum": []string{"list", "read", "write", "mkdir", "stat", "delete", "upload", "download", "thumbnail", "rename"}, "description": "Operation"},
-				"path":          map[string]any{"type": "string", "description": "Relative path within filemanager root (e.g. '.', 'uploads/img.png', 'a/b/c.txt')"},
-				"dest":          map[string]any{"type": "string", "description": "Destination path for rename/move"},
-				"content":       map[string]any{"type": "string", "description": "Text content for write, or base64 for upload/download"},
-				"encoding":      map[string]any{"type": "string", "enum": []string{"text", "base64"}, "description": "Encoding for content (default text for read/write, base64 for upload/download)"},
-				"mkdir_parents": map[string]any{"type": "boolean", "description": "Create parent directories for mkdir/write"},
-				"recursive":     map[string]any{"type": "boolean", "description": "Recursive delete"},
-				"size":          map[string]any{"type": "integer", "description": "Thumbnail size px (default from config, 32-1024)"},
-			},
-			"required": []string{"action", "path"},
-		}},
-		{Name: "stackyrd_system_control", Description: "Safe runtime control: gc (force Go GC) or clear_cache (invalidate MCP dashboard/resources/memory/config/goroutine caches). Protected by existing MCP token auth, no extra config.", InputSchema: map[string]any{
+		{Name: "stackyrd_system_control", Description: "Safe runtime control: gc (force Go GC) or clear_cache (invalidate MCP dashboard/resources/memory/config/goroutine caches). Requires mcp.tools.system.", InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"action": map[string]any{"type": "string", "enum": []string{"gc", "clear_cache"}, "description": "gc = runtime.GC + mem snapshot; clear_cache = drop MCP internal caches"},
 			},
 			"required": []string{"action"},
 		}},
-		{Name: "stackyrd_service_call", Description: "Call a registered running service via internal loopback (GET/POST/PUT/PATCH/DELETE). Token auth only, no extra config. GET cached 2s.", InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"service": map[string]any{"type": "string", "description": "Service wire_name or Name, e.g. 'hello-service'"},
-				"method":  map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, "description": "HTTP method (default GET)"},
-				"path":    map[string]any{"type": "string", "description": "Sub-path appended to service endpoint, e.g. '/' or '/123'"},
-				"query":   map[string]any{"type": "string", "description": "Raw query string without leading '?', e.g. 'a=1&b=2'"},
-				"body":    map[string]any{"type": "string", "description": "JSON string for POST/PUT/PATCH"},
-			},
-			"required": []string{"service"},
-		}},
-		{Name: "stackyrd_db", Description: "Query connected databases via infra managers (no HTTP hop). Reads + status need token auth only; writes need mcp.db_enabled=true.", InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"action":      map[string]any{"type": "string", "enum": []string{"status", "pg_query", "pg_exec", "mongo_find", "mongo_collections", "mongo_write", "redis_get", "redis_scan", "redis_write"}, "description": "Operation"},
-				"connection":  map[string]any{"type": "string", "description": "Named pg/mongo connection (default: default connection)"},
-				"sql":         map[string]any{"type": "string", "description": "Raw SQL: single SELECT/WITH/... statement for pg_query, any single statement for pg_exec"},
-				"collection":  map[string]any{"type": "string", "description": "Mongo collection name"},
-				"filter":      map[string]any{"type": "string", "description": "Mongo filter as JSON object (default {})"},
-				"document":    map[string]any{"type": "string", "description": "Mongo insert_one document as JSON object"},
-				"update":      map[string]any{"type": "string", "description": "Mongo update_one/update_many update doc as JSON object"},
-				"op":          map[string]any{"type": "string", "enum": []string{"insert_one", "update_one", "update_many", "delete_one", "delete_many", "set", "delete"}, "description": "Write op for mongo_write / redis_write"},
-				"key":         map[string]any{"type": "string", "description": "Redis key"},
-				"value":       map[string]any{"type": "string", "description": "Redis set value"},
-				"ttl_seconds": map[string]any{"type": "integer", "description": "Redis set TTL seconds (0 = persistent)"},
-				"pattern":     map[string]any{"type": "string", "description": "Redis scan pattern (default *)"},
-				"limit":       map[string]any{"type": "integer", "description": "Max rows/docs/keys (default 50, capped by mcp.db_max_rows)"},
-			},
-			"required": []string{"action"},
-		}},
 	}
+	if eff.toolsSystem {
+		defs = append(defs, system...)
+	}
+	if eff.toolsExec || eff.execEnabled {
+		defs = append(defs, ToolDef{
+			Name: "stackyrd_exec", Description: "Execute a command and return stdout/stderr (requires mcp.tools.exec or mcp.exec_enabled, token auth, allowlist + timeout). Shell operators and high-risk commands are denied by default.", InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"command": map[string]any{"type": "string", "description": "Command to run (argv, not shell by default)."},
+					"stdin":   map[string]any{"type": "string", "description": "Optional stdin piped to command."},
+					"input":   map[string]any{"type": "string", "description": "Alias for stdin."},
+					"args":    map[string]any{"type": "array", "description": "Command arguments.", "items": map[string]any{"type": "string"}},
+					"timeout": map[string]any{"type": "integer", "description": "Timeout seconds (1-60, default from config mcp.exec_timeout)."},
+					"workdir": map[string]any{"type": "string", "description": "Working directory (default mcp.exec_workdir)."},
+				},
+				"required": []string{"command"},
+			},
+		})
+	}
+	if eff.toolsFileManager || eff.fmEnabled {
+		defs = append(defs, ToolDef{
+			Name: "stackyrd_filemanager", Description: "Filesystem manager: list/read/write/mkdir/stat/delete/upload/download/thumbnail/rename within mcp.filemanager_root. Sensitive paths are denied.", InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":        map[string]any{"type": "string", "enum": []string{"list", "read", "write", "mkdir", "stat", "delete", "upload", "download", "thumbnail", "rename"}, "description": "Operation"},
+					"path":          map[string]any{"type": "string", "description": "Relative path within filemanager root (e.g. '.', 'uploads/img.png', 'a/b/c.txt')"},
+					"dest":          map[string]any{"type": "string", "description": "Destination path for rename/move"},
+					"content":       map[string]any{"type": "string", "description": "Text content for write, or base64 for upload/download"},
+					"encoding":      map[string]any{"type": "string", "enum": []string{"text", "base64"}, "description": "Encoding for content (default text for read/write, base64 for upload/download)"},
+					"mkdir_parents": map[string]any{"type": "boolean", "description": "Create parent directories for mkdir/write"},
+					"recursive":     map[string]any{"type": "boolean", "description": "Recursive delete"},
+					"size":          map[string]any{"type": "integer", "description": "Thumbnail size px (default from config, 32-512)"},
+				},
+				"required": []string{"action", "path"},
+			},
+		})
+	}
+	if eff.toolsDB || eff.dbEnabled {
+		defs = append(defs, ToolDef{
+			Name: "stackyrd_db", Description: "Query connected databases (reads) and, when mcp.db_read_only=false, writes. Raw SQL is classified; mutating DDL/DML rejected for pg_query.", InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":      map[string]any{"type": "string", "enum": []string{"status", "pg_query", "pg_exec", "mongo_find", "mongo_collections", "mongo_write", "redis_get", "redis_scan", "redis_write"}, "description": "Operation"},
+					"connection":  map[string]any{"type": "string", "description": "Named pg/mongo connection (default: default connection)"},
+					"sql":         map[string]any{"type": "string", "description": "Raw SQL: single SELECT/WITH/EXPLAIN statement for pg_query"},
+					"collection":  map[string]any{"type": "string", "description": "Mongo collection name"},
+					"filter":      map[string]any{"type": "string", "description": "Mongo filter as JSON object (default {})"},
+					"document":    map[string]any{"type": "string", "description": "Mongo insert_one document as JSON object"},
+					"update":      map[string]any{"type": "string", "description": "Mongo update_one/update_many update doc as JSON object"},
+					"op":          map[string]any{"type": "string", "enum": []string{"insert_one", "update_one", "update_many", "delete_one", "delete_many", "set", "delete"}, "description": "Write op for mongo_write / redis_write"},
+					"key":         map[string]any{"type": "string", "description": "Redis key"},
+					"value":       map[string]any{"type": "string", "description": "Redis set value"},
+					"ttl_seconds": map[string]any{"type": "integer", "description": "Redis set TTL seconds (0 = persistent)"},
+					"pattern":     map[string]any{"type": "string", "description": "Redis scan pattern (default *)"},
+					"limit":       map[string]any{"type": "integer", "description": "Max rows/docs/keys (default 50, capped by mcp.db_max_rows)"},
+				},
+				"required": []string{"action"},
+			},
+		})
+	}
+	if eff.toolsServiceCall {
+		defs = append(defs, ToolDef{
+			Name: "stackyrd_service_call", Description: "Call a registered running service via internal loopback. Requires mcp.tools.service_call; path/method allowlisted; credentials stripped.", InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"service": map[string]any{"type": "string", "description": "Service wire_name or Name, e.g. 'hello-service'"},
+					"method":  map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, "description": "HTTP method (default GET)"},
+					"path":    map[string]any{"type": "string", "description": "Sub-path appended to service endpoint, e.g. '/' or '/123'"},
+					"query":   map[string]any{"type": "string", "description": "Raw query string without leading '?', e.g. 'a=1&b=2'"},
+					"body":    map[string]any{"type": "string", "description": "JSON string for POST/PUT/PATCH"},
+				},
+				"required": []string{"service"},
+			},
+		})
+	}
+	return defs
+}
+
+func (m *MCPServer) resolveEffected() *MCPServer {
+	return m.resolveEffective()
 }
 
 func emptySchema() map[string]any {
@@ -1244,8 +1371,29 @@ func (m *MCPServer) handleToolsCall(params json.RawMessage) (map[string]any, *js
 			return toolResult(`{"error":"invalid tool call arguments"}`, true), nil
 		}
 	}
+	if cp.Name != "" && !m.toolEnabled(cp.Name) {
+		return nil, &jsonRPCErr{Code: -32603, Message: "tool disabled: " + cp.Name + " — enable via mcp.tools.<name> in config.yaml"}
+	}
 	var text string
 	var isErr bool
+	var action string
+	if cp.Arguments != nil {
+		action = argString(cp.Arguments, "action")
+		if action == "" {
+			switch cp.Name {
+			case "stackyrd_exec":
+				action = "exec"
+			case "stackyrd_filemanager":
+				action = argString(cp.Arguments, "action")
+			case "stackyrd_db":
+				action = argString(cp.Arguments, "action")
+			case "stackyrd_service_call":
+				action = argString(cp.Arguments, "method") + " " + argString(cp.Arguments, "path")
+			case "stackyrd_system_control":
+				action = argString(cp.Arguments, "action")
+			}
+		}
+	}
 	switch cp.Name {
 	case "stackyrd_health":
 		text = m.toolHealth()
@@ -1315,6 +1463,12 @@ func (m *MCPServer) handleToolsCall(params json.RawMessage) (map[string]any, *js
 		text = fmt.Sprintf(`{"error":"unknown tool: %s"}`, cp.Name)
 		isErr = true
 	}
+	m.auditLog(cp.Name, action, cp.Arguments, func() error {
+		if isErr {
+			return fmt.Errorf("%s", text)
+		}
+		return nil
+	}())
 	return toolResult(text, isErr), nil
 }
 
@@ -1338,4 +1492,133 @@ func marshalJSON(v any) string {
 		return fmt.Sprintf(`{"error":%q}`, err.Error())
 	}
 	return string(b)
+}
+
+// toolEnabled reports whether a tool is advertised/executable. Tier-A spec tools
+// are always enabled; privileged tools require their mcp.tools.* flag (or the
+// legacy master-toggle fallback where applicable).
+func (m *MCPServer) toolEnabled(tool string) bool {
+	eff := m.resolveEffective()
+	switch tool {
+	case "stackyrd_exec":
+		return eff.toolsExec || eff.execEnabled
+	case "stackyrd_filemanager":
+		return eff.toolsFileManager || eff.fmEnabled
+	case "stackyrd_db":
+		return eff.toolsDB || eff.dbEnabled
+	case "stackyrd_service_call":
+		return eff.toolsServiceCall
+	case "stackyrd_system_control", "stackyrd_identity", "stackyrd_cluster", "stackyrd_memory",
+		"stackyrd_goroutines", "stackyrd_config", "stackyrd_cron", "stackyrd_cron_trigger", "stackyrd_build":
+		return eff.toolsSystem
+	default:
+		return true
+	}
+}
+
+var auditRedactKeys = map[string]bool{"command": true, "sql": true, "content": true, "body": true}
+
+const auditRedactLen = 120
+
+var configRedactKeys = map[string]bool{
+	"token": true, "secret": true, "password": true, "api_key": true,
+	"secret_access_key": true, "access_key_id": true, "uri": true,
+}
+
+func redactConfig(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if configRedactKeys[k] {
+				out[k] = "<redacted>"
+				continue
+			}
+			out[k] = redactConfig(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = redactConfig(val)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func redactArgs(args map[string]any) map[string]any {
+	if args == nil {
+		return nil
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if auditRedactKeys[k] {
+			s, _ := v.(string)
+			if s == "" {
+				out[k] = v
+				continue
+			}
+			if len(s) > auditRedactLen {
+				out[k] = s[:auditRedactLen] + "...<redacted>"
+			} else {
+				out[k] = s
+			}
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func (m *MCPServer) auditLog(tool, action string, args map[string]any, err error) {
+	eff := m.resolveEffective()
+	if eff == nil || !eff.auditLogEnabled {
+		return
+	}
+	l := eff.logger
+	if l == nil {
+		return
+	}
+	keyvals := []any{"tool", tool, "action", action, "success", err == nil}
+	if err != nil {
+		keyvals = append(keyvals, "error", err.Error())
+	}
+	keyvals = append(keyvals, "args", redactArgs(args))
+	eventLevel := logLevelInfo
+	if err != nil {
+		eventLevel = logLevelError
+	}
+	if !eff.shouldLog(eventLevel) {
+		return
+	}
+	if err != nil {
+		l.Error("mcp tool call", nil, keyvals...)
+	} else {
+		l.Info("mcp tool call", keyvals...)
+	}
+}
+
+func (m *MCPServer) shouldLog(level int) bool {
+	eff := m.resolveEffective()
+	if eff == nil {
+		return level >= logLevelError
+	}
+	return level >= eff.mcpLogLevel
+}
+
+func parseMCPLogLevel(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "verbose", "debug":
+		return logLevelDebug
+	case "info":
+		return logLevelInfo
+	case "warn", "warning":
+		return logLevelWarn
+	case "error":
+		return logLevelError
+	default:
+		return logLevelError
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ func (m *MCPServer) fmResolve(rel string) (string, error) {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
 	root := eff.fmRoot
+	deny := eff.fileManagerDeny
 	eff.mu.RUnlock()
 	if root == "" {
 		root = "."
@@ -31,6 +33,9 @@ func (m *MCPServer) fmResolve(rel string) (string, error) {
 	if filepath.IsAbs(rel) {
 		rel = strings.TrimPrefix(rel, "/")
 	}
+	if fmPathDenied(rel, root, deny) {
+		return "", fmt.Errorf("path denied by filemanager policy: %s", rel)
+	}
 	joined := filepath.Join(root, rel)
 	absJoined, err := filepath.Abs(joined)
 	if err != nil {
@@ -39,7 +44,53 @@ func (m *MCPServer) fmResolve(rel string) (string, error) {
 	if absJoined != root && !strings.HasPrefix(absJoined, root+string(os.PathSeparator)) {
 		return "", fmt.Errorf("path escapes filemanager root: %s", rel)
 	}
+	if fmPathDenied(absJoined, absJoined, deny) {
+		return "", fmt.Errorf("path denied by filemanager policy: %s", rel)
+	}
+	// Canonicalize symlinks and re-check root prefix (symlink escape).
+	real, err := filepath.EvalSymlinks(absJoined)
+	if err != nil {
+		real = absJoined
+	}
+	if real != root && !strings.HasPrefix(real, root+string(os.PathSeparator)) {
+		return "", fmt.Errorf("path escapes filemanager root via symlink: %s", rel)
+	}
 	return absJoined, nil
+}
+
+func fmPathDenied(rel, abs string, deny []string) bool {
+	relSlash := filepath.ToSlash(filepath.Clean(rel))
+	base := filepath.Base(relSlash)
+	absSlash := filepath.ToSlash(abs)
+	for _, d := range deny {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		if strings.HasSuffix(d, "/") {
+			pre := strings.TrimSuffix(d, "/")
+			if relSlash == pre || strings.HasPrefix(relSlash, pre+"/") {
+				return true
+			}
+			if absSlash == pre || strings.HasPrefix(absSlash, pre+"/") || strings.Contains(absSlash, "/"+pre+"/") {
+				return true
+			}
+			continue
+		}
+		if matched, _ := path.Match(d, base); matched {
+			return true
+		}
+		if matched, _ := path.Match(d, relSlash); matched {
+			return true
+		}
+		if !strings.Contains(d, "*") && (base == d || relSlash == d) {
+			return true
+		}
+		if !strings.Contains(d, "*") && (absSlash == d || strings.HasPrefix(absSlash, d+"/") || strings.Contains(absSlash, "/"+d+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *MCPServer) toolFileManagerResult(args map[string]any) (string, bool) {
@@ -69,27 +120,35 @@ func (m *MCPServer) toolFileManager(args map[string]any) string {
 	maxUpload := eff.fmMaxUpload
 	thumbMax := eff.fmThumbMaxBytes
 	thumbSize := eff.fmThumbSize
+	readOnly := eff.fileManagerReadOnly
 	eff.mu.RUnlock()
 	if maxUpload <= 0 {
-		maxUpload = 209715200
+		maxUpload = 20971520
 	}
 	if thumbMax <= 0 {
 		thumbMax = 10 << 20
 	}
-	if thumbSize <= 0 {
-		thumbSize = 256
+	if thumbSize < 32 {
+		thumbSize = 32
+	}
+	if thumbSize > 512 {
+		thumbSize = 512
 	}
 	if v, ok := args["size"]; ok {
 		switch n := v.(type) {
 		case float64:
-			if int(n) >= 32 && int(n) <= 1024 {
-				thumbSize = int(n)
+			if s := int(n); s >= 32 && s <= 512 {
+				thumbSize = s
 			}
 		case int:
-			if n >= 32 && n <= 1024 {
+			if n >= 32 && n <= 512 {
 				thumbSize = n
 			}
 		}
+	}
+	mutating := map[string]bool{"write": true, "create": true, "save": true, "mkdir": true, "mkdirs": true, "delete": true, "rm": true, "remove": true, "upload": true, "rename": true, "move": true, "mv": true}
+	if readOnly && mutating[action] {
+		return marshalJSON(map[string]any{"error": "filemanager is read-only", "path": rel, "action": action})
 	}
 	switch action {
 	case "list", "ls", "dir":
@@ -227,6 +286,9 @@ func (m *MCPServer) fmWrite(rel, content, enc string, mkdirParents bool, maxUplo
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
+	if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return marshalJSON(map[string]any{"error": "refusing to write through symlink", "path": rel})
+	}
 	var data []byte
 	if enc == "base64" {
 		if content == "" {
@@ -250,7 +312,7 @@ func (m *MCPServer) fmWrite(rel, content, enc string, mkdirParents bool, maxUplo
 	}
 	dir := filepath.Dir(abs)
 	if mkdirParents {
-		if err := os.MkdirAll(dir, 0750); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 		}
 	} else {
@@ -258,7 +320,7 @@ func (m *MCPServer) fmWrite(rel, content, enc string, mkdirParents bool, maxUplo
 			return marshalJSON(map[string]any{"error": "parent dir does not exist (use mkdir_parents=true)", "path": rel, "dir": dir})
 		}
 	}
-	if err := os.WriteFile(abs, data, 0640); err != nil {
+	if err := os.WriteFile(abs, data, 0600); err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
 	return marshalJSON(map[string]any{"path": rel, "abs": abs, "size": len(data), "written": true})
@@ -271,9 +333,9 @@ func (m *MCPServer) fmMkdir(rel string, parents bool) string {
 	}
 	var mkErr error
 	if parents {
-		mkErr = os.MkdirAll(abs, 0750)
+		mkErr = os.MkdirAll(abs, 0700)
 	} else {
-		mkErr = os.Mkdir(abs, 0750)
+		mkErr = os.Mkdir(abs, 0700)
 	}
 	if mkErr != nil {
 		return marshalJSON(map[string]any{"error": mkErr.Error(), "path": rel})
@@ -369,17 +431,26 @@ func (m *MCPServer) fmUpload(rel, b64 string, maxUpload int64) string {
 		}
 	}
 	if int64(len(data)) > maxUpload {
-		return marshalJSON(map[string]any{"error": fmt.Sprintf("decoded size %d exceeds max upload %d (200MB)", len(data), maxUpload), "path": rel})
+		return marshalJSON(map[string]any{"error": fmt.Sprintf("decoded size %d exceeds max upload %d", len(data), maxUpload), "path": rel})
+	}
+	if maxUpload > 50<<20 {
+		maxUpload = 50 << 20
+	}
+	if int64(len(data)) > maxUpload {
+		return marshalJSON(map[string]any{"error": fmt.Sprintf("decoded size %d exceeds hard cap %d", len(data), maxUpload), "path": rel})
 	}
 	abs, err := m.fmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
+	if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return marshalJSON(map[string]any{"error": "refusing to upload through symlink", "path": rel})
+	}
 	dir := filepath.Dir(abs)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
-	if err := os.WriteFile(abs, data, 0640); err != nil {
+	if err := os.WriteFile(abs, data, 0600); err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
 	return marshalJSON(map[string]any{"path": rel, "abs": abs, "size": len(data), "uploaded": true})
@@ -429,9 +500,25 @@ func (m *MCPServer) fmThumbnail(rel string, maxBytes int64, size int) string {
 	if len(data) == 0 {
 		return marshalJSON(map[string]any{"error": "empty file", "path": rel})
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return marshalJSON(map[string]any{"error": "not an image or unsupported format: " + err.Error(), "path": rel})
+	type decodeResult struct {
+		cfg   image.Config
+		format string
+		err   error
+	}
+	decCh := make(chan decodeResult, 1)
+	go func() {
+		c, f, err := image.DecodeConfig(bytes.NewReader(data))
+		decCh <- decodeResult{cfg: c, format: f, err: err}
+	}()
+	var cfg image.Config
+	select {
+	case res := <-decCh:
+		if res.err != nil {
+			return marshalJSON(map[string]any{"error": "not an image or unsupported format: " + res.err.Error(), "path": rel})
+		}
+		cfg = res.cfg
+	case <-time.After(30 * time.Second):
+		return marshalJSON(map[string]any{"error": "image decode timeout", "path": rel})
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > 50_000_000 {
 		return marshalJSON(map[string]any{"error": fmt.Sprintf("image dimensions exceed limit %dx%d", cfg.Width, cfg.Height), "path": rel})
@@ -463,7 +550,7 @@ func (m *MCPServer) fmRename(srcRel, dstRel string) string {
 	if _, err := os.Stat(srcAbs); err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": srcRel})
 	}
-	if err := os.MkdirAll(filepath.Dir(dstAbs), 0750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dstAbs), 0700); err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": dstRel})
 	}
 	if err := os.Rename(srcAbs, dstAbs); err != nil {

@@ -137,7 +137,10 @@ func TestHandler_ToolsList_ContainsServiceCall(t *testing.T) {
 	c := e.NewContext(req, rec)
 	assert.NoError(t, m.Handler()(c))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "stackyrd_service_call")
+	// Privileged tools are not advertised unless opted in via mcp.tools.* flags.
+	assert.NotContains(t, rec.Body.String(), "stackyrd_service_call")
+	assert.Contains(t, rec.Body.String(), "stackyrd_health")
+	assert.Contains(t, rec.Body.String(), "stackyrd_services")
 }
 
 func TestHandler_ResourcesList_ContainsSvc(t *testing.T) {
@@ -162,8 +165,9 @@ func TestHandler_ServiceCall_UnknownService(t *testing.T) {
 	c := e.NewContext(req, rec)
 	assert.NoError(t, m.Handler()(c))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "service not found")
-	assert.Contains(t, rec.Body.String(), `"isError":true`)
+	// Privileged tool is gated until mcp.tools.service_call is opted in.
+	assert.Contains(t, rec.Body.String(), "-32603")
+	assert.Contains(t, rec.Body.String(), "tool disabled")
 }
 
 func TestHandler_ServiceCall_TraversalRejected(t *testing.T) {
@@ -176,7 +180,8 @@ func TestHandler_ServiceCall_TraversalRejected(t *testing.T) {
 	c := e.NewContext(req, rec)
 	assert.NoError(t, m.Handler()(c))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"isError":true`)
+	assert.Contains(t, rec.Body.String(), "-32603")
+	assert.Contains(t, rec.Body.String(), "tool disabled")
 }
 
 func TestHandler_ServiceCall_BadMethod(t *testing.T) {
@@ -189,7 +194,8 @@ func TestHandler_ServiceCall_BadMethod(t *testing.T) {
 	c := e.NewContext(req, rec)
 	assert.NoError(t, m.Handler()(c))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "method not allowed")
+	assert.Contains(t, rec.Body.String(), "-32603")
+	assert.Contains(t, rec.Body.String(), "tool disabled")
 }
 
 func dbCallBody(t *testing.T, args string) string {
@@ -219,7 +225,9 @@ func TestHandler_ToolsList_ContainsDB(t *testing.T) {
 	c := e.NewContext(req, rec)
 	assert.NoError(t, m.Handler()(c))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "stackyrd_db")
+	// Privileged db tool is not advertised unless opted in via mcp.tools.db.
+	assert.NotContains(t, rec.Body.String(), "stackyrd_db")
+	assert.Contains(t, rec.Body.String(), "stackyrd_health")
 }
 
 func TestHandler_ResourcesList_ContainsDB(t *testing.T) {
@@ -236,53 +244,50 @@ func TestHandler_ResourcesList_ContainsDB(t *testing.T) {
 
 func TestHandler_DBStatus_Unregistered(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"status"`))
-	assert.Contains(t, res, `"isError":false`)
-	assert.Contains(t, res, `writes_enabled`)
-	assert.Contains(t, res, `postgres`)
-	assert.Contains(t, res, `mongo`)
-	assert.Contains(t, res, `redis`)
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBUnknownAction(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"frobnicate"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "unknown db action")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBPGQuery_RejectsWrite(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"pg_query","sql":"DROP TABLE users"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "read-only")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBPGQuery_NoConnection(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"pg_query","sql":"SELECT 1"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "postgres")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBPGExec_Gated(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"pg_exec","sql":"DELETE FROM users WHERE id = 1"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "mcp.db_enabled")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBMongoWrite_Gated(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"mongo_write","op":"delete_many","collection":"users","filter":"{}"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "mcp.db_enabled")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBRedisWrite_Gated(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"redis_write","op":"delete","key":"k"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "mcp.db_enabled")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestHandler_DBMongoFind_BadFilter(t *testing.T) {
 	res := postMCP(t, dbCallBody(t, `"action":"mongo_find","collection":"users","filter":"{oops"`))
-	assert.Contains(t, res, `"isError":true`)
-	assert.Contains(t, res, "invalid filter JSON")
+	assert.Contains(t, res, "-32603")
+	assert.Contains(t, res, "tool disabled")
 }
 
 func TestMCPServer_Name(t *testing.T) {

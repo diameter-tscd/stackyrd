@@ -523,7 +523,7 @@ func (m *MCPServer) toolConfig() string {
 	}
 	var parsed any
 	if err := yaml.Unmarshal(data, &parsed); err == nil {
-		result := marshalJSON(map[string]any{"source": "afero:config.yaml", "raw": string(data), "parsed": parsed})
+		result := marshalJSON(map[string]any{"source": "afero:config.yaml", "raw": string(data), "parsed": redactConfig(parsed)})
 		eff.mu.Lock()
 		eff.configCache = result
 		eff.configExpiry = time.Now().Add(5 * time.Second)
@@ -775,9 +775,9 @@ func parseGoroutineDump(filter string, limit int) map[string]any {
 			current = g
 		} else if current != nil {
 			if strings.HasPrefix(line, "\t") {
-				stackLines = append(stackLines, line)
+				stackLines = append(stackLines, redactPath(line))
 			} else if line != "" && current.Function == "" {
-				current.Function = strings.TrimSpace(line)
+				current.Function = redactPath(strings.TrimSpace(line))
 			}
 		}
 	}
@@ -888,4 +888,13 @@ func (m *MCPServer) toolSystemControl(args map[string]any) (string, bool) {
 	default:
 		return marshalJSON(map[string]any{"error": "unknown action: " + action, "allowed": []string{"gc", "clear_cache"}}), true
 	}
+}
+
+func redactPath(s string) string {
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		s = strings.ReplaceAll(s, home, "[redacted]")
+	}
+	s = strings.ReplaceAll(s, "/Users/", "[redacted]/")
+	return s
 }

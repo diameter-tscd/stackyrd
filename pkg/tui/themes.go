@@ -1,6 +1,10 @@
 package tui
 
-import "sync"
+import (
+	"sync"
+
+	"stackyrd/pkg/tui/template"
+)
 
 type Theme struct {
 	Name   string
@@ -793,6 +797,13 @@ func TC(key string) string {
 		}
 	}
 	return key
+}
+
+func init() {
+	// Route MCP/TUI dialog colors through TC so dialogs (e.g. exit prompt)
+	// follow the currently applied theme. TC is invoked at View() time, so
+	// theme switches take effect immediately.
+	template.SetDialogColorResolver(TC)
 }
 
 func AvailableThemeNames() []string {

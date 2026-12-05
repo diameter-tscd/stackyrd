@@ -7,7 +7,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $distDir = Join-Path $scriptDir 'dist'
 $moduleDir = $scriptDir
 
-# --- Architecture detection --------------------------------------------------
+# Architecture detection
 $archEnv = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE')
 $arch64 = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITEW6432')
 if ([string]::IsNullOrWhiteSpace($arch64)) { $arch64 = $archEnv }
@@ -18,7 +18,7 @@ $goarch = switch -regex ($arch64) {
   default   { 'amd64' }
 }
 
-# --- Locate (or build) the platform binary ------------------------------------
+# Locate (or build) the platform binary
 $bin = Join-Path $distDir ("yrd_windows_" + $goarch + ".exe")
 
 if (-not (Test-Path -Path $bin -PathType Leaf)) {

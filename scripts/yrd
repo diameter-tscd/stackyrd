@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DIST_DIR="$SCRIPT_DIR/dist"
 MODULE_DIR="$SCRIPT_DIR"
 
-# --- OS detection -----------------------------------------------------------
+# OS detection
 os_name="$(uname -s 2>/dev/null || echo unknown)"
 case "$os_name" in
   Linux*)     goos=linux ;;
@@ -18,7 +18,7 @@ case "$os_name" in
   *)          echo "yrd: unsupported OS: $os_name" >&2; exit 1 ;;
 esac
 
-# --- Architecture detection -------------------------------------------------
+# Architecture detection
 arch_name="$(uname -m 2>/dev/null || echo unknown)"
 case "$arch_name" in
   x86_64|amd64)        goarch=amd64 ;;
@@ -28,7 +28,7 @@ case "$arch_name" in
   *)                   echo "yrd: unsupported architecture: $arch_name" >&2; exit 1 ;;
 esac
 
-# --- Locate (or build) the platform binary ----------------------------------
+# Locate (or build) the platform binary
 bin="$DIST_DIR/yrd_${goos}_${goarch}"
 if [ "$goos" = "windows" ]; then
   bin="$bin.exe"

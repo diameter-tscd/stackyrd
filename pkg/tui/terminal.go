@@ -1078,7 +1078,7 @@ func (m *TerminalModel) executeCommand(raw string) tea.Cmd {
 		return m.listThemes()
 	case "mcp":
 		return m.mcpDetails()
-	case "redis", "postgres", "mongo", "kafka", "grafana", "minio", "cron", "webhook", "websocket", "afero":
+	case "redis", "postgres", "mongo", "kafka", "grafana", "minio", "cron", "webhook", "websocket", "filesystem":
 		return m.infraStatus(cmd)
 	default:
 		if name, ok := strings.CutPrefix(cmd, "theme"); ok {

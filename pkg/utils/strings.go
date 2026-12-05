@@ -3,8 +3,6 @@ package utils
 import (
 	"crypto/rand"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -64,9 +62,4 @@ func ToCamelCase(s string) string {
 // IsEmpty checks if a string is empty or contains only whitespace.
 func IsEmpty(s string) bool {
 	return strings.TrimSpace(s) == ""
-}
-
-// NewUUID generates a new random UUID (v4).
-func NewUUID() string {
-	return uuid.New().String()
 }

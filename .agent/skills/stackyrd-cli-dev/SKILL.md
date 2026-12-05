@@ -5,7 +5,7 @@ description: Develop and maintain the standalone CLI in scripts/. Single binary 
 
 # stackyrd CLI Development
 
-The scripts folder is a standalone Go module (`scripts/go.mod`) producing a single binary `scripts/yrd` via `cd scripts && go build -o yrd .`.
+The scripts folder is a standalone Go module (`scripts/go.mod`). `scripts/yrd` is a dispatcher script that builds and execs the platform binary in `scripts/dist/` on demand.
 
 ## Subcommands
 
@@ -53,7 +53,7 @@ func Run(args []string)
 - `scripts/` is its own Go module (independent `go.mod`).
 - Import path: `github.com/diameter-tscd/stackyrd/scripts`
 - The main `stackyrd` server does NOT import anything from `scripts/`.
-- Build: `cd scripts && go build -o yrd .`
+- Build: `./scripts/yrd build` (dispatcher builds the CLI binary on demand)
 - Vet/test: `cd scripts && go vet ./... && go test ./...`
 
 ## Testing

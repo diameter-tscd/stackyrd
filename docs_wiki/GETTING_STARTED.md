@@ -71,8 +71,7 @@ Test: `curl http://localhost:8080/api/v1/hello`
 Build once:
 
 ```bash
-cd scripts && go build -o yrd .
-./yrd build       # binary → dist/stackyrd
+./yrd build   # builds CLI on demand, then builds the server binary → dist/stackyrd
 ./yrd docker      # multi-stage images
 ./yrd service     # scaffold new service
 ./yrd swagger     # generate OpenAPI docs

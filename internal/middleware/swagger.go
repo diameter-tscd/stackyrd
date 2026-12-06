@@ -1,13 +1,14 @@
 package middleware
 
 import (
-	"strings"
+	"crypto/subtle"
 
 	"stackyrd/config"
 	"stackyrd/pkg/logger"
 	"stackyrd/pkg/response"
 
 	echoSwagger "github.com/swaggo/echo-swagger"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/labstack/echo/v4"
 	_ "stackyrd/docs"
@@ -32,25 +33,38 @@ var defaultSwaggerConfig = SwaggerConfig{
 }
 
 // basicAuth wraps a handler so it only proceeds when the Authorization header
-// carries valid HTTP Basic credentials. An empty username disables auth.
-func basicAuth(next echo.HandlerFunc, username, password string) echo.HandlerFunc {
-	if username == "" {
+// carries valid HTTP Basic credentials. passwordHash is an htpasswd-style
+// bcrypt hash that takes precedence over the plaintext password. A 401 carries
+// WWW-Authenticate so the browser shows its native login prompt.
+func basicAuth(next echo.HandlerFunc, username, password, passwordHash string) echo.HandlerFunc {
+	if username == "" && password == "" && passwordHash == "" {
 		return next
 	}
 	return func(c echo.Context) error {
-		auth := c.Request().Header.Get("Authorization")
-		if auth == "" {
-			return response.Unauthorized(c, "Invalid or missing swagger credentials")
+		user, pass, ok := c.Request().BasicAuth()
+		if !ok {
+			return swaggerUnauthorized(c)
 		}
-		if !strings.HasPrefix(auth, "Basic ") {
-			return response.Unauthorized(c, "Invalid or missing swagger credentials")
+		if username != "" && subtle.ConstantTimeCompare([]byte(user), []byte(username)) != 1 {
+			return swaggerUnauthorized(c)
 		}
-		provided := auth[6:]
-		if provided != username+":"+password {
-			return response.Unauthorized(c, "Invalid or missing swagger credentials")
+
+		valid := false
+		if passwordHash != "" {
+			valid = bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(pass)) == nil
+		} else {
+			valid = subtle.ConstantTimeCompare([]byte(pass), []byte(password)) == 1
+		}
+		if !valid {
+			return swaggerUnauthorized(c)
 		}
 		return next(c)
 	}
+}
+
+func swaggerUnauthorized(c echo.Context) error {
+	c.Response().Header().Set("WWW-Authenticate", `Basic realm="Swagger", charset="UTF-8"`)
+	return response.Unauthorized(c, "Invalid or missing swagger credentials")
 }
 
 func Swagger() echo.HandlerFunc {
@@ -65,8 +79,8 @@ func SwaggerWithConfig(config SwaggerConfig) echo.HandlerFunc {
 	}
 
 	handler := echoSwagger.WrapHandler
-	if config.BasicAuth.Username != "" {
-		handler = basicAuth(handler, config.BasicAuth.Username, config.BasicAuth.Password)
+	if config.BasicAuth.Username != "" || config.BasicAuth.Password != "" || config.BasicAuth.PasswordHash != "" {
+		handler = basicAuth(handler, config.BasicAuth.Username, config.BasicAuth.Password, config.BasicAuth.PasswordHash)
 	}
 	return handler
 }

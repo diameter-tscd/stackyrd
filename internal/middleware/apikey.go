@@ -23,6 +23,11 @@ func init() {
 		if endpoint := strings.TrimSpace(cfg.MCP.Endpoint); endpoint != "" && endpoint != "/" {
 			exempt = append(exempt, endpoint)
 		}
+		if cfg.Swagger.Enabled {
+			if base := strings.TrimSpace(cfg.Swagger.BasePath); base != "" && base != "/" {
+				exempt = append(exempt, base)
+			}
+		}
 		return APIKeyAuth(cfg.Auth.Secret, exempt...), nil
 	})
 }

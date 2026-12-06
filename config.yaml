@@ -146,12 +146,15 @@ websocket:
     identity_header: "X-SSL-Client-Subject"
 
 # Swagger UI documentation (mounted under swagger.base_path when swagger.enabled is true).
-# Set swagger.basic_auth.username + .password to lock the UI behind HTTP Basic Auth.
-# Example: Authorization: Basic <base64(username:password)>
+# Protected by native browser HTTP Basic Auth (the browser prompts on open).
+# Generate a bcrypt hash in htpasswd format:
+#   htpasswd -nbB "" 'your-password'   # copy the part after ":"
+# With username empty, any username is accepted and only the password is checked.
 swagger:
   enabled: false
   base_path: "/swagger"
   basic_auth:
-    username: ""   # empty = no auth
-    password: ""   # json:"-" (not serialized in config responses)
+    username: ""         # empty = accept any username (password still required)
+    password: ""         # plaintext fallback (avoid in production)
+    password_hash: ""    # bcrypt htpasswd hash; takes precedence over password
 

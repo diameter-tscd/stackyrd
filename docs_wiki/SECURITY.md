@@ -23,7 +23,7 @@ auth:
   secret: "${AUTH_SECRET}"
 ```
 
-Clients send `Authorization: Bearer <secret>` or `X-Api-Key: <secret>`. Comparison is SHA-256 + constant-time. Exempt paths: `/health`, `/health/*`, `/livez`, `/readyz`, the configured MCP endpoint, and CORS `OPTIONS`. An empty secret fails closed (`503 AUTH_MISCONFIGURED`) instead of leaving routes open.
+Clients send `Authorization: Bearer <secret>` or `X-Api-Key: <secret>`. Comparison is SHA-256 + constant-time. Exempt paths: `/health`, `/health/*`, `/livez`, `/readyz`, the configured MCP endpoint, `swagger.base_path` when `swagger.enabled` is true, and CORS `OPTIONS`. An empty secret fails closed (`503 AUTH_MISCONFIGURED`) instead of leaving routes open.
 
 ## JWT Auth
 

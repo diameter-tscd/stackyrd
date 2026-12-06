@@ -58,6 +58,7 @@ func setupViperDefaults() {
 	viper.SetDefault("swagger.base_path", "/swagger")
 	viper.SetDefault("swagger.basic_auth.username", "")
 	viper.SetDefault("swagger.basic_auth.password", "")
+	viper.SetDefault("swagger.basic_auth.password_hash", "")
 	viper.SetDefault("metrics.enabled", false)
 	viper.SetDefault("metrics.path", "/metrics")
 	viper.SetDefault("tracing.enabled", false)
@@ -292,6 +293,10 @@ type SwaggerConfig struct {
 type SwaggerBasicAuth struct {
 	Username string `mapstructure:"username" json:"-"`
 	Password string `mapstructure:"password" json:"-"`
+	// PasswordHash is a bcrypt hash in htpasswd format (`htpasswd -nbB user pass`).
+	// When set it takes precedence over Password. Username may be left empty to
+	// accept any username and validate only the password.
+	PasswordHash string `mapstructure:"password_hash" json:"-"`
 }
 
 type TUIConfig struct {

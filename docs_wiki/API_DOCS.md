@@ -19,9 +19,12 @@ Swagger UI is served when `swagger.enabled: true` in `config.yaml`:
 swagger:
   enabled: true
   base_path: "/swagger"
+  basic_auth:
+    username: ""        # empty = accept any username
+    password_hash: ""   # bcrypt htpasswd hash, e.g. from `htpasswd -nbB "" 'pass'`
 ```
 
-Access at: `http://localhost:8080/swagger/index.html`
+Access at: `http://localhost:8080/swagger/index.html`. The `swagger.base_path` prefix is exempt from `apikey` auth and gets a relaxed CSP (`style-src`/`script-src 'unsafe-inline'`, `connect-src 'self' webpack:` for source maps) so the UI loads. With `swagger.basic_auth` set, the browser shows its native Basic Auth prompt (401 + `WWW-Authenticate`); `password_hash` takes precedence over `password`, and an empty `username` accepts any username so only the password needs to be entered.
 
 ## Framework Endpoints
 

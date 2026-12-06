@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"stackyrd/config"
 	"stackyrd/internal/middleware"
 
 	"github.com/labstack/echo/v4"
@@ -45,6 +46,49 @@ func TestAPIKeyAuth(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestAPIKeyAuthExemptsSwaggerWhenEnabled(t *testing.T) {
+	entry, ok := middleware.GetGlobalMiddlewareRegistry().Entries["apikey"]
+	if !ok {
+		t.Fatal("apikey middleware not registered")
+	}
+
+	cases := []struct {
+		name       string
+		swagger    config.SwaggerConfig
+		path       string
+		wantStatus int
+	}{
+		{name: "enabled index", swagger: config.SwaggerConfig{Enabled: true, BasePath: "/swagger"}, path: "/swagger/index.html", wantStatus: http.StatusOK},
+		{name: "enabled doc", swagger: config.SwaggerConfig{Enabled: true, BasePath: "/swagger"}, path: "/swagger/doc.json", wantStatus: http.StatusOK},
+		{name: "disabled blocked", swagger: config.SwaggerConfig{Enabled: false, BasePath: "/swagger"}, path: "/swagger/index.html", wantStatus: http.StatusUnauthorized},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				Auth:    config.AuthConfig{Type: "apikey", Secret: "secret-key"},
+				Swagger: tc.swagger,
+			}
+			mw, err := entry.Factory(cfg, nil)
+			if err != nil {
+				t.Fatalf("factory: %v", err)
+			}
+
+			e := echo.New()
+			e.Use(mw)
+			e.GET("/swagger/*", func(c echo.Context) error { return c.String(http.StatusOK, "ok") })
+
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
 			}

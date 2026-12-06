@@ -195,8 +195,9 @@ func (s *Server) Start() error {
 			Enabled:  cfg.Swagger.Enabled,
 			BasePath: cfg.Swagger.BasePath,
 			BasicAuth: config.SwaggerBasicAuth{
-				Username: cfg.Swagger.BasicAuth.Username,
-				Password: cfg.Swagger.BasicAuth.Password,
+				Username:     cfg.Swagger.BasicAuth.Username,
+				Password:     cfg.Swagger.BasicAuth.Password,
+				PasswordHash: cfg.Swagger.BasicAuth.PasswordHash,
 			},
 		})
 		s.logger.Info("Swagger UI available at " + cfg.Swagger.BasePath + "/index.html")

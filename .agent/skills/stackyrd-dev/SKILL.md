@@ -212,6 +212,14 @@ func init() {
 
 Add `name: true` under `middleware:` in `config.yaml`. Middleware defaults to enabled if unspecified.
 
+## Swagger UI
+
+Mounted in `server.go` after service boot when `swagger.enabled: true`; UI at `{swagger.base_path}/index.html` (`base_path` defaults to `/swagger`). Three behaviors to preserve when editing auth/security middleware:
+
+- **Auth exempt.** `internal/middleware/apikey.go` adds `swagger.base_path` to the apikey exempt list when Swagger is enabled, so the browser can load the UI without `Authorization: Bearer`. Don't remove this or Swagger returns `401 Invalid or missing API key`.
+- **Scoped CSP.** `internal/middleware/security.go` keeps `default-src 'self'` for all routes but sends a relaxed CSP under the Swagger base path: `style-src`/`script-src 'unsafe-inline'` (inline UI assets) and `connect-src 'self' webpack:` (DevTools source maps). Keep it path-scoped — never relax the global CSP.
+- **Native Basic Auth.** Optional `swagger.basic_auth`: `password_hash` is a bcrypt htpasswd hash (`htpasswd -nbB "" 'pass'`, copy after `:`) and takes precedence over plaintext `password`. Empty `username` accepts any username, so the user only enters the password. `401` sets `WWW-Authenticate: Basic realm="Swagger"` so the browser shows its own login prompt.
+
 ## Adding an Infrastructure Component
 
 One file: `pkg/infrastructure/{name}.go`. Implement `InfrastructureComponent`:
@@ -254,6 +262,7 @@ Key defaults:
 - `app.theme` = `"default"`; `app.tui.sidebar_min_width` = 135, `app.tui.sidebar_min_height` = 42
 - `log.max_age_hours` = 168, `log.max_size_mb` = 100, `log.max_files` = 7, `log.compress` = true
 - `mcp.enabled` = false, `mcp.endpoint` = `/mcp`, privileged tools gated behind `mcp.tools.{exec,filemanager,db,service_call,system}`
+- `swagger.enabled` = false, `swagger.base_path` = `"/swagger"`, `swagger.basic_auth.password_hash` = `""` (bcrypt htpasswd; empty `username` = any user)
 
 `(*Config).Validate()` runs automatically in `loadFromSource` — fail fast on bad config; do not silently default. `config.WatchConfig(fn)` enables hot-reload; URL-loaded configs disable hot-reload.
 

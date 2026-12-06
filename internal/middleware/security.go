@@ -11,8 +11,12 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("security", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
-		return Security(), nil
+	RegisterMiddlewareWithOrder("security", 50, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+		sc := defaultSecurityConfig
+		if cfg.Swagger.Enabled {
+			sc.SwaggerBasePath = strings.TrimSpace(cfg.Swagger.BasePath)
+		}
+		return SecurityWithConfig(sc), nil
 	})
 }
 
@@ -25,6 +29,17 @@ type SecurityConfig struct {
 	PermissionsPolicy             string
 	StrictTransportSecurity       string
 	StrictTransportSecurityMaxAge int
+	// SwaggerBasePath, when non-empty, relaxes the CSP for paths under it so
+	// Swagger UI's inline <style>/<script> blocks are allowed.
+	SwaggerBasePath string
+}
+
+// swaggerCSP allows the inline styles and scripts that Swagger UI's index.html
+// ships with, scoped only to the Swagger base path.
+const swaggerCSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' webpack:"
+
+func pathUnder(path, base string) bool {
+	return path == base || strings.HasPrefix(path, base+"/")
 }
 
 var defaultSecurityConfig = SecurityConfig{
@@ -50,7 +65,11 @@ func SecurityWithConfig(config SecurityConfig) echo.MiddlewareFunc {
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			c.Response().Header().Set("Content-Security-Policy", config.ContentSecurityPolicy)
+			csp := config.ContentSecurityPolicy
+			if config.SwaggerBasePath != "" && pathUnder(c.Request().URL.Path, config.SwaggerBasePath) {
+				csp = swaggerCSP
+			}
+			c.Response().Header().Set("Content-Security-Policy", csp)
 			c.Response().Header().Set("X-Content-Type-Options", config.XContentTypeOptions)
 			c.Response().Header().Set("X-Frame-Options", config.XFrameOptions)
 			c.Response().Header().Set("X-XSS-Protection", config.XXSSProtection)

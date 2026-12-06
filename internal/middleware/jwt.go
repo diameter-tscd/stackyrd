@@ -4,9 +4,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samber/oops"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
+	"github.com/samber/oops"
 
 	"stackyrd/config"
 	"stackyrd/pkg/logger"
@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("jwt", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("jwt", 70, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		if cfg.Auth.Type != "jwt" || cfg.Auth.Secret == "" {
 			return nil, oops.In("jwt-middleware").Tags("auth").Code("jwt_missing_secret").With("auth_type", cfg.Auth.Type).Public("JWT middleware requires a valid secret").Errorf("jwt middleware requires auth.type=jwt and a non-empty auth.secret")
 		}
@@ -34,12 +34,6 @@ type JWTConfig struct {
 	SecretKey     string
 	TokenLookup   string
 	SigningMethod string
-}
-
-var defaultJWTConfig = JWTConfig{
-	SecretKey:     "your-secret-key",
-	TokenLookup:   "header:Authorization",
-	SigningMethod: jwt.SigningMethodHS256.Name,
 }
 
 // jwtIssuer and jwtAudience bound tokens to this service so a token minted
@@ -78,6 +72,7 @@ func JWTOptional(secretKey string) echo.MiddlewareFunc {
 }
 
 func JWT(config JWTConfig, optional bool) echo.MiddlewareFunc {
+	secret := []byte(config.SecretKey)
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			authHeader := c.Request().Header.Get("Authorization")
@@ -89,12 +84,12 @@ func JWT(config JWTConfig, optional bool) echo.MiddlewareFunc {
 			}
 			token := strings.TrimPrefix(authHeader, "Bearer ")
 
-parsedToken, err := jwt.ParseWithClaims(token, &JWTClaims{}, func(token *jwt.Token) (any, error) {
-			if token.Method != jwt.SigningMethodHS256 {
-				return nil, oops.In("jwt-middleware").Tags("jwt", "auth").Code("unexpected_signing_method").With("method", token.Method.Alg()).Errorf("unexpected signing method: %s", token.Method.Alg())
-			}
-			return []byte(config.SecretKey), nil
-		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Name}),
+			parsedToken, err := jwt.ParseWithClaims(token, &JWTClaims{}, func(token *jwt.Token) (any, error) {
+				if token.Method != jwt.SigningMethodHS256 {
+					return nil, oops.In("jwt-middleware").Tags("jwt", "auth").Code("unexpected_signing_method").With("method", token.Method.Alg()).Errorf("unexpected signing method: %s", token.Method.Alg())
+				}
+				return secret, nil
+			}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Name}),
 				jwt.WithIssuer(jwtIssuer), jwt.WithAudience(jwtAudience),
 				jwt.WithIssuedAt(), jwt.WithLeeway(30*time.Second))
 			if err != nil || !parsedToken.Valid {

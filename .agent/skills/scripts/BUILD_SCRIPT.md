@@ -12,7 +12,7 @@ The command handles the full build pipeline: process management, backup, compila
 
 ```bash
 # Build the CLI once (independent go.mod under scripts/)
-cd scripts && go build -o yrd .
+./scripts/yrd   # dispatcher builds platform binary on demand
 
 # Interactive build (prompts for garble/UPX)
 ./scripts/yrd build

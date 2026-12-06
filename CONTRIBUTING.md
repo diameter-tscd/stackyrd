@@ -65,8 +65,7 @@ go test -v ./pkg/testing/...     # Test helpers
 ### Build
 
 ```bash
-cd scripts && go build -o yrd .   # one-time: build the CLI
-./scripts/yrd build               # build the server binary
+./scripts/yrd build   # builds CLI on demand, then builds the server binary
 ```
 
 ### Docker Compose (Full Dev Environment)
@@ -104,7 +103,6 @@ stackyrd/
 │   ├── resilience/                    # Circuit breaker, retry, timeout, health checks
 │   ├── testing/                       # Test helpers and mocks
 │   ├── utils/                         # General utilities
-│   ├── webhook/                       # Webhook handler
 │   └── websocket/                     # WebSocket handler
 ├── scripts/                           # Build, Docker, packaging, code generators
 ├── tests/                             # Integration & unit tests

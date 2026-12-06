@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"stackyrd/pkg/metrics"
 	"stackyrd/pkg/registry"
 	"stackyrd/pkg/response"
+	"stackyrd/pkg/telemetry"
+	_ "stackyrd/pkg/websocket"
 
 	"github.com/labstack/echo/v4"
 	echomiddleware "github.com/labstack/echo/v4/middleware"
@@ -25,9 +28,11 @@ import (
 type Server struct {
 	e                *echo.Echo
 	config           *config.Config
+	cfgMu            sync.RWMutex
 	logger           *logger.Logger
 	dependencies     *registry.Dependencies
-	infraInitManager *infrastructure.InfraInitManager
+	InfraInitManager *infrastructure.InfraInitManager
+	tracingShutdown  func(context.Context) error
 }
 
 func New(cfg *config.Config, l *logger.Logger) *Server {
@@ -35,25 +40,25 @@ func New(cfg *config.Config, l *logger.Logger) *Server {
 	e.HideBanner = true
 	e.HidePort = true
 
-	e.Use(echomiddleware.Recover())
-	// Cap request bodies (memory DoS) and slowloris-style idle connections.
+	// Recovery is registered by internal/middleware (order 10, just inside
+	// tracing at order 5) instead of being applied twice.
+	// Cap request bodies (memory DoS) and slowloris-style connections.
 	e.Use(echomiddleware.BodyLimit("2M"))
+	e.HTTPErrorHandler = middleware.HTTPErrorHandler(l)
+	response.SetTraceDebug(cfg.App.Debug)
 	e.Server.ReadHeaderTimeout = 5 * time.Second
 	e.Server.ReadTimeout = 15 * time.Second
-	e.Server.WriteTimeout = 30 * time.Second
+	e.Server.WriteTimeout = 60 * time.Second
 	e.Server.IdleTimeout = 60 * time.Second
 
 	e.RouteNotFound("/*", func(c echo.Context) error {
 		l.Warn("Endpoint not found", "path", c.Request().URL.Path, "method", c.Request().Method)
-		return response.Error(c, http.StatusNotFound, "ENDPOINT_NOT_FOUND", "Endpoint not found. This incident will be reported.", map[string]any{
-			"path":   c.Request().URL.Path,
-			"method": c.Request().Method,
-		})
+		return response.TraceError(c, http.StatusNotFound, fmt.Errorf("endpoint not found: %s %s", c.Request().Method, c.Request().URL.Path), "Server.RouteNotFound", "")
 	})
 
 	echo.MethodNotAllowedHandler = func(c echo.Context) error {
 		l.Warn("Method not allowed", "path", c.Request().URL.Path, "method", c.Request().Method)
-		return response.Error(c, http.StatusMethodNotAllowed, "HTTP_ERROR", "Method not allowed")
+		return response.TraceError(c, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed: %s %s", c.Request().Method, c.Request().URL.Path), "Server.MethodNotAllowed", "")
 	}
 
 	return &Server{
@@ -63,11 +68,47 @@ func New(cfg *config.Config, l *logger.Logger) *Server {
 	}
 }
 
+func (s *Server) getConfig() *config.Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.config
+}
+
+// Echo returns the underlying Echo instance (useful for tests).
+func (s *Server) Echo() *echo.Echo { return s.e }
+
+// Logger returns the server logger (useful for tests).
+func (s *Server) Logger() *logger.Logger { return s.logger }
+
+// SetConfig swaps the live config (used by the viper hot-reload watcher).
+func (s *Server) SetConfig(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	s.cfgMu.Lock()
+	s.config = cfg
+	s.cfgMu.Unlock()
+}
+
 func (s *Server) Start() error {
-	s.infraInitManager = infrastructure.NewInfraInitManager(s.logger)
+	cfg := s.getConfig()
+	if shutdown, err := telemetry.InitTracing(context.Background(), cfg, s.logger); err != nil {
+		s.logger.Warn("Distributed tracing disabled", "error", err)
+	} else {
+		s.tracingShutdown = shutdown
+	}
+
+	if err := config.WatchConfig(func(newCfg *config.Config) {
+		s.SetConfig(newCfg)
+		s.logger.Info("Configuration hot-reloaded", "env", newCfg.App.Env, "port", newCfg.Server.Port)
+	}); err != nil {
+		s.logger.Warn("Config hot-reload unavailable", "error", err)
+	}
+
+	s.InfraInitManager = infrastructure.NewInfraInitManager(s.logger)
 	s.logger.Info("Starting async infrastructure initialization...")
-	componentRegistry := s.infraInitManager.StartAsyncInitialization(s.config, s.logger)
-	infrastructure.SetInitManager(s.infraInitManager)
+	componentRegistry := s.InfraInitManager.StartAsyncInitialization(cfg, s.logger)
+	infrastructure.SetInitManager(s.InfraInitManager)
 
 	s.dependencies = registry.NewDependencies()
 
@@ -79,11 +120,18 @@ func (s *Server) Start() error {
 	s.dependencies.Seal()
 	s.logger.Info("Dependencies sealed — no further infrastructure registration allowed")
 
+	if comp, ok := componentRegistry.Get("logfile"); ok && comp != nil {
+		if w, ok := comp.(io.Writer); ok {
+			s.logger.AddWriter(w)
+			s.logger.Info("File logging enabled", "path", comp.GetStatus()["path"], "filename", comp.GetStatus()["filename"])
+		}
+	}
+
 	s.logger.Info("Initializing Middleware...")
 
-	middleware.GetGlobalMiddlewareRegistry().ApplyConfig(s.config)
+	middleware.GetGlobalMiddlewareRegistry().ApplyConfig(cfg)
 
-	middlewares := middleware.GetGlobalMiddlewareRegistry().AutoDiscoverMiddlewares(s.config, s.logger)
+	middlewares := middleware.GetGlobalMiddlewareRegistry().AutoDiscoverMiddlewares(cfg, s.logger)
 	for _, mw := range middlewares {
 		if mw != nil {
 			s.e.Use(mw)
@@ -107,9 +155,9 @@ func (s *Server) Start() error {
 
 	s.logger.Info("Booting Services...")
 	serviceRegistry := registry.NewServiceRegistry(s.logger)
-	s.registerHealthEndpoints()
+	s.RegisterHealthEndpoints()
 
-	services := registry.AutoDiscoverServices(s.config, s.logger, s.dependencies)
+	services := registry.AutoDiscoverServices(cfg, s.logger, s.dependencies)
 	for _, service := range services {
 		serviceRegistry.Register(service)
 	}
@@ -121,7 +169,10 @@ func (s *Server) Start() error {
 	svcs := make([]infrastructure.ServiceMeta, 0, len(services))
 	for _, svc := range services {
 		meta := infrastructure.ServiceMeta{Name: svc.Name(), State: registry.GetServiceState(svc.Name())}
-		if wne, ok := svc.Get().(interface{ WireName() string; Endpoints() []string }); ok {
+		if wne, ok := svc.Get().(interface {
+			WireName() string
+			Endpoints() []string
+		}); ok {
 			meta.WireName = wne.WireName()
 			meta.Endpoints = wne.Endpoints()
 		}
@@ -133,30 +184,55 @@ func (s *Server) Start() error {
 
 	s.logger.Info("All services boot successfully")
 
-	if s.config.Metrics.Enabled {
-		s.logger.Info("Registering Prometheus metrics endpoint", "path", s.config.Metrics.Path)
-		s.e.GET(s.config.Metrics.Path, echo.WrapHandler(metrics.GetMetrics().Handler()))
+	if cfg.Metrics.Enabled {
+		s.logger.Info("Registering Prometheus metrics endpoint", "path", cfg.Metrics.Path)
+		s.e.GET(cfg.Metrics.Path, echo.WrapHandler(metrics.GetMetrics().Handler()))
 	}
 
-	if s.config.Swagger.Enabled {
+	if cfg.Swagger.Enabled {
 		s.logger.Info("Registering Swagger UI documentation...")
 		middleware.RegisterSwaggerRoutes(s.e, middleware.SwaggerConfig{
-			Enabled:  s.config.Swagger.Enabled,
-			BasePath: s.config.Swagger.BasePath,
+			Enabled:  cfg.Swagger.Enabled,
+			BasePath: cfg.Swagger.BasePath,
+			BasicAuth: config.SwaggerBasicAuth{
+				Username:     cfg.Swagger.BasicAuth.Username,
+				Password:     cfg.Swagger.BasicAuth.Password,
+				PasswordHash: cfg.Swagger.BasicAuth.PasswordHash,
+			},
 		})
-		s.logger.Info("Swagger UI available at " + s.config.Swagger.BasePath + "/index.html")
+		s.logger.Info("Swagger UI available at " + cfg.Swagger.BasePath + "/index.html")
 	}
 
-	port := s.config.Server.Port
-	s.logger.Info("HTTP server starting immediately", "port", port, "env", s.config.App.Env)
+	port := cfg.Server.Port
+	s.logger.Info("HTTP server starting immediately", "port", port, "env", cfg.App.Env)
 	s.logger.Info("Infrastructure components initializing in background...")
 
 	return s.e.Start(":" + port)
 }
 
-func (s *Server) registerHealthEndpoints() {
+func (s *Server) RegisterHealthEndpoints() {
+	// Liveness: the process is up. Never depends on infrastructure.
+	s.e.GET("/livez", func(c echo.Context) error {
+		return response.Success(c, map[string]any{"status": "ok"})
+	})
+
+	// Readiness: only 200 once async infrastructure initialization finished.
+	s.e.GET("/readyz", func(c echo.Context) error {
+		if !s.InfraInitManager.IsReady() {
+			return response.Error(c, http.StatusServiceUnavailable, "NOT_READY",
+				"infrastructure is still initializing",
+				map[string]any{
+					"status":                  "initializing",
+					"initialization_progress": s.InfraInitManager.GetInitializationProgress(),
+				})
+		}
+		return response.Success(c, map[string]any{"status": "ready"})
+	})
+
+	// Informational health endpoint. It always returns 200 and reports progress
+	// in the body; use /readyz for traffic gating and /livez for liveness.
 	s.e.GET("/health", func(c echo.Context) error {
-		ready := s.infraInitManager.IsReady()
+		ready := s.InfraInitManager.IsReady()
 		status := "ok"
 		if !ready {
 			status = "initializing"
@@ -164,8 +240,8 @@ func (s *Server) registerHealthEndpoints() {
 		return response.Success(c, map[string]any{
 			"status":                  status,
 			"server_ready":            ready,
-			"infrastructure":          s.infraInitManager.GetStatus(),
-			"initialization_progress": s.infraInitManager.GetInitializationProgress(),
+			"infrastructure":          s.InfraInitManager.GetStatus(),
+			"initialization_progress": s.InfraInitManager.GetInitializationProgress(),
 		})
 	})
 
@@ -187,9 +263,32 @@ func (s *Server) registerHealthEndpoints() {
 			"list_service":         svcKeys,
 		})
 	})
+
+	// Secrets are omitted from the response via json:"-" tags on the config
+	// structs, so this endpoint is safe to expose to authenticated callers.
+	s.e.GET("/api/v1/config", func(c echo.Context) error {
+		cfg := s.getConfig()
+		return response.Success(c, map[string]any{
+			"app":              cfg.App,
+			"server":           cfg.Server,
+			"services":         cfg.Services,
+			"middleware":       cfg.Middleware,
+			"mcp":              cfg.MCP,
+			"metrics":          cfg.Metrics,
+			"tracing":          cfg.Tracing,
+			"log":              cfg.Log,
+			"audit":            cfg.Audit,
+			"secrets_redacted": true,
+		})
+	})
 }
 
 func (s *Server) Shutdown(ctx context.Context, logger *logger.Logger) error {
+	if s.tracingShutdown != nil {
+		if err := s.tracingShutdown(ctx); err != nil {
+			logger.Warn("Tracing shutdown failed", "error", err)
+		}
+	}
 	if s.dependencies == nil {
 		return nil
 	}

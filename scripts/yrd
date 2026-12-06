@@ -1,35 +1,46 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env sh
+# yrd — stackyrd CLI dispatcher (POSIX sh)
+# Auto-selects and execs the prebuilt binary in dist/ for this OS + arch,
+# building it on demand if missing. No separate build step required.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIST_DIR="${SCRIPT_DIR}/dist"
+set -eu
 
-OS="$(uname -s)"
-ARCH="$(uname -m)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DIST_DIR="$SCRIPT_DIR/dist"
+MODULE_DIR="$SCRIPT_DIR"
 
-case "${OS}" in
-  Darwin) os="darwin" ;;
-  Linux) os="linux" ;;
-  FreeBSD) os="freebsd" ;;
-  OpenBSD) os="openbsd" ;;
-  NetBSD) os="netbsd" ;;
-  *) echo "Unsupported OS: ${OS}" >&2; exit 1 ;;
+# OS detection
+os_name="$(uname -s 2>/dev/null || echo unknown)"
+case "$os_name" in
+  Linux*)     goos=linux ;;
+  Darwin*)    goos=darwin ;;
+  CYGWIN*|MINGW*|MSYS*|Windows_NT*) goos=windows ;;
+  *)          echo "yrd: unsupported OS: $os_name" >&2; exit 1 ;;
 esac
 
-case "${ARCH}" in
-  x86_64) arch="amd64" ;;
-  aarch64|arm64) arch="arm64" ;;
-  armv7l|arm) arch="arm" ;;
-  i386|i686|386) arch="386" ;;
-  *) echo "Unsupported architecture: ${ARCH}" >&2; exit 1 ;;
+# Architecture detection
+arch_name="$(uname -m 2>/dev/null || echo unknown)"
+case "$arch_name" in
+  x86_64|amd64)        goarch=amd64 ;;
+  arm64|aarch64)       goarch=arm64 ;;
+  i386|i686|x86)       goarch=386 ;;
+  armv*|arm)           goarch=arm ;;
+  *)                   echo "yrd: unsupported architecture: $arch_name" >&2; exit 1 ;;
 esac
 
-BIN="${DIST_DIR}/yrd_${os}_${arch}"
-
-if [ ! -x "${BIN}" ]; then
-  echo "Missing binary: ${BIN}" >&2
-  echo "Run '${SCRIPT_DIR}/build-all.sh' to build." >&2
-  exit 1
+# Locate (or build) the platform binary
+bin="$DIST_DIR/yrd_${goos}_${goarch}"
+if [ "$goos" = "windows" ]; then
+  bin="$bin.exe"
 fi
 
-exec "${BIN}" "$@"
+if [ ! -x "$bin" ]; then
+  mkdir -p "$DIST_DIR"
+  echo "yrd: building platform binary ($goos/$goarch) ..." >&2
+  (
+    cd "$MODULE_DIR"
+    CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -o "$bin" .
+  )
+fi
+
+exec "$bin" "$@"

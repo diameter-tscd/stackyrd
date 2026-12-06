@@ -59,7 +59,7 @@ import (
 )
 
 func init() {
-    RegisterMiddleware("my_mw", func(cfg *config.Config, log *logger.Logger) (echo.MiddlewareFunc, error) {
+    RegisterMiddlewareWithOrder("my_mw", 75, func(cfg *config.Config, log *logger.Logger) (echo.MiddlewareFunc, error) {
         return func(next echo.HandlerFunc) echo.HandlerFunc {
             return func(c echo.Context) error {
                 return next(c)
@@ -68,6 +68,8 @@ func init() {
     })
 }
 ```
+
+Lower order runs first. Built-ins use: tracing `5`, recovery `10`, request_id `20`, logger `30`, cors `40`, security `50`, ratelimit `60`, apikey/jwt `70`, permission_check `80`, audit `90`, gzip `100`, prometheus `110`, swagger `120`. Middlewares sharing an order run in random order; pick a unique number when sequencing matters. `RegisterMiddleware(name, fn)` still works and defaults to order `0`.
 
 ## Infrastructure Component
 

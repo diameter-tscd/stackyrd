@@ -1,28 +1,24 @@
 app:
   name: "stackyrd"
-  version: "1.0.4-clover"
+  version: "1.0.5-clover"
   debug: true
   env: "development"
   banner_path: "banner.txt"
   startup_delay: 3                # seconds to display boot screen (0 to skip)
   quiet_startup: true             # suppress console logs (TUI only, logs still go to monitoring)
   enable_tui: true                # enable fancy TUI mode (false = traditional console logging)
-  theme: "tokyonight" # TUI color theme (default, vintage_purple, vintage_dark, vintage_pinky, blue_ish, slate, charcoal_tea, pastel_light, sunflower_gold, muted_teal)
+  theme: "cursor" # TUI color theme (default, vintage_purple, vintage_dark, vintage_pinky, blue_ish, slate, charcoal_tea, pastel_light, sunflower_gold, muted_teal)
 
 server:   
-  port: "8080"
+  port: "8452"
   services_endpoint: /api/v1      # endpoint service path
 
 services:
   users_service: true
-  broadcast_service: false
+  broadcast_service: true
   cache_service: true
   encryption_service: false
-  grafana_service: false
-  mongodb_service: true
-  multi_tenant_service: true
   products_service: true
-  tasks_service: true
 
 # Middleware configuration - enable/disable middlewares (defaults to true if not specified)
 middleware:
@@ -30,6 +26,7 @@ middleware:
   logger: true
   permission_check: true
   cors: true
+  apikey: true        # enforced when auth.type=apikey; do not disable
   jwt: false          # Set to true if using JWT authentication
   ratelimit: true
   security: true
@@ -41,73 +38,15 @@ auth:
   type: "apikey"
   secret: "super-secret-key"
 
-redis:
+# OpenTelemetry — traces + logs over OTLP HTTP (same collector endpoint).
+# When enabled, every pkg/logger entry is also exported as an OTel log record.
+tracing:
   enabled: false
-  address: "localhost:6379"
-  password: ""
-  db: 0
-
-kafka:
-  enabled: false
-  brokers: 
-    - "localhost:9092"
-  topic: "my-topic"
-  group_id: "my-group"
-
-postgres:
-  enabled: true
-  connections:
-    - name: "primary"
-      enabled: true
-      host: "localhost"
-      port: 5432
-      user: "postgres"
-      password: "Mypostgres01"
-      dbname: "postgres"
-      sslmode: "disable"
-      max_open_conns: 25
-      max_idle_conns: 5
-      conn_max_lifetime: "5m"
-
-    - name: "secondary"
-      enabled: true
-      host: "localhost"
-      port: 5433
-      user: "postgres"
-      password: "Mypostgres01"
-      dbname: "postgres"
-      sslmode: "disable"
-      max_open_conns: 25
-      max_idle_conns: 5
-      conn_max_lifetime: "5m"
-
-mongo:
-  enabled: true
-  connections:
-    - name: "primary"
-      enabled: true
-      uri: "mongodb://localhost:27017"
-      database: "primary_db"
-
-    - name: "secondary"
-      enabled: true
-      uri: "mongodb://localhost:27018"
-      database: "secondary_db"
-
-grafana:
-  enabled: true
-  url: "http://localhost:3000"
-  api_key: "your-grafana-api-key"
-  username: "admin"
-  password: "admin"
-  
-minio:
-  enabled: true
-  endpoint: "localhost:9003"
-  access_key_id: "minioadmin"
-  secret_access_key: "minioadmin"
-  use_ssl: false
-  bucket_name: "main"
+  endpoint: "localhost:4318"
+  insecure: true
+  sample_ratio: 1.0
+  service_name: ""        # defaults to app.name
+  logs_enabled: true
 
 cron:
   enabled: true
@@ -123,9 +62,48 @@ encryption:
   key_rotation_interval: "24h"
 
 mcp:
-  enabled: false
+  enabled: true
   endpoint: "/mcp"
-  token: ""  # Bearer token for MCP endpoint authentication; leave empty to disable
+  token: "f76fda0080884d4ab36b93abf6421d49"  # Bearer token for MCP endpoint authentication; leave empty to auto-generate temp token
+  allowed_origins: []  # [] = allow all; e.g. ["https://app.example.com","https://*.example.org"] to restrict
+  rate_limit_enabled: false
+  rate_limit_ip: 1000
+  rate_limit_time: 36000
+  rate_limit_cooldowntime: 3200
+  rate_limit_excludeip: ["127.0.0.1", "localhost"]
+  # Privileged tool surfaces — opt-in via mcp.tools.<name> (master toggles below still honored as fallback)
+  tools:
+    exec: false        # stackyrd_exec
+    filemanager: false # stackyrd_filemanager + stackyrd://fs resources
+    db: false          # stackyrd_db queries/writes
+    service_call: false # stackyrd_service_call + stackyrd://svc resources
+    system: false      # stackyrd_system_control, identity, cluster, memory, goroutines, config, cron, build
+  exec_enabled: true         # enable stackyrd_exec command executor (requires token + tools.exec)
+  exec_timeout: 10            # default timeout seconds (1-60)
+  exec_max_output: 65536      # max stdout+stderr bytes
+  exec_allow_all: false       # explicit opt-in to run any command when allowlist empty
+  exec_allow_shell_ops: false # allow ; | & > < $( backticks in command (runs via sh -c)
+  exec_workdir: "."           # working directory sandbox for exec commands
+  exec_allowed_commands: []   # [] = deny all unless exec_allow_all=true; e.g. ["echo","ls","uptime","df","ps"]
+  exec_deny_commands: ["rm","mv","curl","wget","nc","ncat","python","python3","node","ruby","perl","php","sh","bash","zsh","dash","su","sudo","doas","chmod","chown","dd","mkfs","mount","umount","iptables","docker","kubectl","ssh","scp","rsync"]
+  filemanager_enabled: true   # enable stackyrd_filemanager (requires tools.filemanager)
+  filemanager_root: "var/mcp_filemanager"  # sandbox root (abs or relative); do NOT use "." in production
+  filemanager_max_upload: 20971520  # max upload/download bytes (20MB; hard cap 50MB)
+  filemanager_thumbnail_max_bytes: 10485760 # max file size for thumbnail (10MB)
+  filemanager_thumbnail_size: 256     # thumbnail square px (32-512)
+  filemanager_deny_paths: [".env", "config.yaml", "config.yml", "*.key", "*.pem", "*.p12", "*.jks", "secrets/", "dist/", "logs/", ".git/", "node_modules/"]
+  filemanager_read_only: false   # when true, only list/read/stat/download/thumbnail
+  db_enabled: false            # enable stackyrd_db (requires tools.db)
+  db_timeout: 10               # per-query timeout seconds (cap 60)
+  db_read_only: true           # reject pg_exec/mongo_write/redis_write unless false
+  db_max_rows: 100             # row cap (hard cap 500)
+  service_call_allow_paths: []  # empty = deny all paths; e.g. ["/api/v1/health"]
+  service_call_allow_methods: ["GET"]
+  audit_log_enabled: true     # log privileged tool calls to structured logger
+  audit_log_path: "logs/mcp_audit.log"
+  log_level: "error"            # mcp audit log verbosity: verbose|info|debug|error (default error)
+  # identity env (K8s Downward API): POD_NAME/POD_IP/POD_NAMESPACE/NODE_NAME/INSTANCE_ID
+  # local dev auto-generates instance_id as <hex>-<hostname>-<pid>
 
 log:
   enabled: true
@@ -133,4 +111,50 @@ log:
   filename: "stackyrd.log"
   max_files: 7
   compress: true
+
+audit:
+  skip_paths: ["/health", "/health/dependencies", "/livez", "/readyz"]
+
+# Secure WebSocket server-agent communication (WSS/TLS 1.3 + mTLS + signed
+# message envelopes + replay protection). Disabled by default; enable with
+# websocket.enabled: true. See docs/superpowers/specs/2026-12-06-secure-websocket-spec.md.
+websocket:
+  enabled: false                  # master toggle
+  path: "/api/v1/ws"              # route mounted under this path
+  secure_only: true               # never fall back to unencrypted ws in production
+  allow_legacy: false             # accept unsigned v1 messages (backward compat)
+  require_signature: true         # require v2 signed envelopes
+  read_buffer_size: 65536
+  write_buffer_size: 65536
+  max_message_size: 1048576
+  ping_interval: "30s"
+  pong_wait: "60s"
+  write_wait: "10s"
+  nonce_ttl: "5m"                 # replay-protection nonce TTL
+  crypto_provider: "ed25519"      # ed25519 (default) | hybrid-ed25519-mlkem768 (feature-gated PQC)
+  identity_registry_file: "certs/agents.json"
+  enrollment_enabled: true        # allow ?agent_id= enrollment when no transport identity
+  mtls:
+    enabled: false                # app-level mTLS (server verifies client certs)
+    ca_file: "certs/ca.pem"
+    cert_file: "certs/server.pem"
+    key_file: "certs/server-key.pem"
+    client_ca_file: "certs/client-ca.pem"
+  proxy:
+    enabled: false                # mTLS terminated by reverse proxy; read forwarded identity
+    cert_header: "X-SSL-Client-Cert"
+    identity_header: "X-SSL-Client-Subject"
+
+# Swagger UI documentation (mounted under swagger.base_path when swagger.enabled is true).
+# Protected by native browser HTTP Basic Auth (the browser prompts on open).
+# Generate a bcrypt hash in htpasswd format:
+#   htpasswd -nbB "" 'your-password'   # copy the part after ":"
+# With username empty, any username is accepted and only the password is checked.
+swagger:
+  enabled: false
+  base_path: "/swagger"
+  basic_auth:
+    username: ""         # empty = accept any username (password still required)
+    password: ""         # plaintext fallback (avoid in production)
+    password_hash: ""    # bcrypt htpasswd hash; takes precedence over password
 

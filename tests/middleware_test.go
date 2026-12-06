@@ -200,6 +200,25 @@ func TestMiddleware_SecurityHeaders(t *testing.T) {
 	assert.Equal(t, "strict-origin-when-cross-origin", rec.Header().Get("Referrer-Policy"))
 }
 
+func TestMiddleware_SecuritySwaggerCSP(t *testing.T) {
+	mw := middleware.SecurityWithConfig(middleware.SecurityConfig{
+		ContentSecurityPolicy: "default-src 'self'",
+		SwaggerBasePath:       "/swagger",
+	})
+
+	c, rec := testEchoContext(http.MethodGet, "/swagger/index.html")
+	handler := mw(func(c echo.Context) error { return nil })
+	_ = handler(c)
+	csp := rec.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "style-src 'self' 'unsafe-inline'")
+	assert.Contains(t, csp, "connect-src 'self' webpack:")
+
+	c, rec = testEchoContext(http.MethodGet, "/other")
+	handler = mw(func(c echo.Context) error { return nil })
+	_ = handler(c)
+	assert.Equal(t, "default-src 'self'", rec.Header().Get("Content-Security-Policy"))
+}
+
 func TestMiddleware_SecurityPermissive(t *testing.T) {
 	mw := middleware.SecurityPermissive()
 

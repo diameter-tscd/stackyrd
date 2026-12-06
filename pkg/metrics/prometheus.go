@@ -27,8 +27,6 @@ type Metrics struct {
 	CacheMisses          *prometheus.CounterVec
 	CircuitBreakerState  *prometheus.GaugeVec
 	CircuitBreakerTrips  *prometheus.CounterVec
-	WebhookEvents        *prometheus.CounterVec
-	WebhookDuration      *prometheus.HistogramVec
 	WebSocketConnections prometheus.Gauge
 	BatchOperations      *prometheus.CounterVec
 	BatchDuration        *prometheus.HistogramVec
@@ -117,21 +115,6 @@ func NewMetrics() *Metrics {
 			},
 			[]string{"name"},
 		),
-		WebhookEvents: f.NewCounterVec(
-			prometheus.CounterOpts{
-				Name: "webhook_events_total",
-				Help: "Total number of webhook events",
-			},
-			[]string{"event_type", "status"},
-		),
-		WebhookDuration: f.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Name:    "webhook_duration_seconds",
-				Help:    "Webhook request duration in seconds",
-				Buckets: prometheus.DefBuckets,
-			},
-			[]string{"event_type"},
-		),
 		WebSocketConnections: f.NewGauge(
 			prometheus.GaugeOpts{
 				Name: "websocket_connections",
@@ -216,12 +199,6 @@ func (m *Metrics) SetCircuitBreakerState(name string, state int) {
 // RecordCircuitBreakerTrip records a circuit breaker trip
 func (m *Metrics) RecordCircuitBreakerTrip(name string) {
 	m.CircuitBreakerTrips.WithLabelValues(name).Inc()
-}
-
-// RecordWebhookEvent records a webhook event
-func (m *Metrics) RecordWebhookEvent(eventType, status string, duration time.Duration) {
-	m.WebhookEvents.WithLabelValues(eventType, status).Inc()
-	m.WebhookDuration.WithLabelValues(eventType).Observe(duration.Seconds())
 }
 
 // SetWebSocketConnections sets WebSocket connections count

@@ -1,8 +1,10 @@
+
 name: Go Security Scan
 
 on:
   schedule:
-    - cron: '0 2 * * *'  # Daily at 2 AM
+    - cron: '0 2 * * *'
+
   workflow_dispatch:
     inputs:
       run_gosec:
@@ -22,11 +24,11 @@ on:
         type: boolean
         default: true
       run_staticcheck:
-        description: 'Run staticcheck analyzer'
+        description: 'Run Staticcheck analyzer'
         type: boolean
         default: true
       run_gocritic:
-        description: 'Run go-critic linter'
+        description: 'Run Go-Critic linter'
         type: boolean
         default: true
       trivy_severity:
@@ -42,7 +44,7 @@ on:
         type: boolean
         default: true
       commit_reports:
-        description: 'Commit generated reports to repository'
+        description: 'Create or update security reports PR'
         type: boolean
         default: false
       cleanup_reports:
@@ -53,34 +55,49 @@ on:
         description: 'Days to retain reports'
         type: number
         default: 3
+
   push:
-    branches: [ci/security]
+    branches:
+      - ci/security
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  GOTOOLCHAIN: local
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: go-security-scan-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+
+  # ==========================================
+  # JOB 1: GO SECURITY SCANNING
+  # ==========================================
+
   golang-security:
+    name: Go Security Analysis
     runs-on: ubuntu-latest
 
     permissions:
-      contents: write
+      contents: read
       security-events: write
 
     steps:
-      - name: Checkout code
+
+      # ----------------------------------------
+      # Checkout development branch
+      # ----------------------------------------
+
+      - name: Checkout Development
         uses: actions/checkout@v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: development
           fetch-depth: 0
-          persist-credentials: true
-          ref: ${{ github.ref }}
-
-      - name: Sync with development branch
-        run: |
-          git fetch origin development
-          git reset --hard origin/development
-          echo "Synced ci/security to development@$(git rev-parse --short HEAD)"
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -92,18 +109,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-go-build-${{ github.sha }}
+          key: ${{ runner.os }}-go-build-${{ hashFiles('**/go.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-build-${{ runner.os }}
+            ${{ runner.os }}-go-build-
 
-      - name: Go Module Init
-        if: hashFiles('go.mod') == ''
-        run: |
-          go mod init
-          go mod tidy
-        continue-on-error: true
+      # ----------------------------------------
+      # Gosec
+      # ----------------------------------------
 
       - name: Run Gosec
+        id: gosec
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_gosec }}
         uses: securego/gosec@master
         with:
@@ -112,89 +127,165 @@ jobs:
 
       - name: Check Gosec SARIF
         id: check_gosec
+        if: always()
         run: |
-          if [ -f gosec-results.sarif ]; then
-            echo "sarif_exists=true" >> $GITHUB_OUTPUT
+          if [ -s gosec-results.sarif ]; then
+            echo "sarif_exists=true" >> "$GITHUB_OUTPUT"
           else
-            echo "sarif_exists=false" >> $GITHUB_OUTPUT
+            echo "sarif_exists=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Gosec SARIF
+        if: >-
+          ${{
+            always() &&
+            steps.check_gosec.outputs.sarif_exists == 'true' &&
+            (github.event_name != 'workflow_dispatch' || inputs.upload_sarif)
+          }}
         uses: github/codeql-action/upload-sarif@v4
-        if: ${{ always() && steps.check_gosec.outputs.sarif_exists == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload_sarif) }}
         with:
           sarif_file: gosec-results.sarif
           category: gosec
 
+      # ----------------------------------------
+      # Nancy
+      # ----------------------------------------
+
       - name: Install Nancy
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_nancy) }}
-        run: go install github.com/sonatype-nexus-community/nancy@latest
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_nancy)
+          }}
+        run: |
+          go install github.com/sonatype-nexus-community/nancy@latest
 
       - name: Run Nancy
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_nancy) }}
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_nancy)
+          }}
         run: |
           go list -json -deps ./... | nancy sleuth --output=json > nancy-report.json || true
         continue-on-error: true
 
+      # ----------------------------------------
+      # Govulncheck
+      # ----------------------------------------
+
       - name: Install Govulncheck
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_govulncheck) }}
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_govulncheck)
+          }}
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - name: Run Govulncheck
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_govulncheck) }}
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_govulncheck)
+          }}
         run: |
-          govulncheck ./... > govulncheck-report.txt || true
+          govulncheck ./... > govulncheck-report.txt 2>&1 || true
           cat govulncheck-report.txt
         continue-on-error: true
+
+      # ----------------------------------------
+      # Trivy
+      # ----------------------------------------
 
       - name: Run Trivy
         id: trivy_scan
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_trivy }}
         uses: aquasecurity/trivy-action@master
         with:
-          scan-type: 'fs'
-          scan-ref: '.'
-          format: 'sarif'
-          output: 'trivy-results.sarif'
-          severity: ${{ github.event.inputs.trivy_severity || 'CRITICAL,HIGH' }}
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: trivy-results.sarif
+          severity: ${{ inputs.trivy_severity || 'CRITICAL,HIGH' }}
         continue-on-error: true
 
       - name: Check Trivy SARIF
         id: check_trivy
+        if: always()
         run: |
-          if [ -f trivy-results.sarif ]; then
-            echo "sarif_exists=true" >> $GITHUB_OUTPUT
+          if [ -s trivy-results.sarif ]; then
+            echo "sarif_exists=true" >> "$GITHUB_OUTPUT"
           else
-            echo "sarif_exists=false" >> $GITHUB_OUTPUT
+            echo "sarif_exists=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Trivy SARIF
+        if: >-
+          ${{
+            always() &&
+            steps.check_trivy.outputs.sarif_exists == 'true' &&
+            (github.event_name != 'workflow_dispatch' || inputs.upload_sarif)
+          }}
         uses: github/codeql-action/upload-sarif@v4
-        if: ${{ always() && steps.check_trivy.outputs.sarif_exists == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload_sarif) }}
         with:
           sarif_file: trivy-results.sarif
           category: trivy
 
-      - name: Install StaticCheck
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_staticcheck) }}
-        run: go install honnef.co/go/tools/cmd/staticcheck@latest
+      # ----------------------------------------
+      # Staticcheck
+      # ----------------------------------------
 
-      - name: Run StaticCheck
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_staticcheck) }}
-        run: staticcheck ./... || true
+      - name: Install Staticcheck
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_staticcheck)
+          }}
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@latest
+
+      - name: Run Staticcheck
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_staticcheck)
+          }}
+        run: |
+          staticcheck ./... > staticcheck-report.txt 2>&1 || true
+          cat staticcheck-report.txt
         continue-on-error: true
+
+      # ----------------------------------------
+      # Go-Critic
+      # ----------------------------------------
 
       - name: Install Go-Critic
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_gocritic) }}
-        run: go install github.com/go-critic/go-critic/cmd/gocritic@latest
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_gocritic)
+          }}
+        run: |
+          go install github.com/go-critic/go-critic/cmd/gocritic@latest
 
       - name: Run Go-Critic
-        if: ${{ hashFiles('go.mod') != '' && (github.event_name != 'workflow_dispatch' || inputs.run_gocritic) }}
-        run: gocritic check ./... || true
+        if: >-
+          ${{
+            hashFiles('go.mod') != '' &&
+            (github.event_name != 'workflow_dispatch' || inputs.run_gocritic)
+          }}
+        run: |
+          gocritic check ./... > gocritic-report.txt 2>&1 || true
+          cat gocritic-report.txt
         continue-on-error: true
 
-      - name: Prepare Reports
-        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.commit_reports) }}
+      # ========================================
+      # REPORT GENERATION
+      # ========================================
+
+      - name: Prepare Security Reports
+        if: always()
         run: |
           mkdir -p .github/security-reports
 
@@ -202,76 +293,229 @@ jobs:
           EPOCH=$(date +%s)
 
           STATUS="success"
-          if grep -q "CRITICAL\|HIGH" govulncheck-report.txt 2>/dev/null || \
-             grep -q "CRITICAL\|HIGH" *.json 2>/dev/null; then
+
+          if grep -qiE "CRITICAL|HIGH" govulncheck-report.txt 2>/dev/null; then
             STATUS="alert"
           fi
 
           REPORT_FILE=".github/security-reports/scan_${STATUS}_${TIMESTAMP}_${EPOCH}.md"
 
-          echo "# Security Scan Report" > "$REPORT_FILE"
-          echo "" >> "$REPORT_FILE"
-          echo "**Date:** $(date '+%Y-%m-%d %H:%M:%S')" >> "$REPORT_FILE"
-          echo "**Status:** ${STATUS}" >> "$REPORT_FILE"
-          echo "**Epoch:** ${EPOCH}" >> "$REPORT_FILE"
-          echo "**Branch:** ${{ github.ref_name }}" >> "$REPORT_FILE"
-          echo "**Trigger:** ${{ github.event_name }}" >> "$REPORT_FILE"
-          echo "" >> "$REPORT_FILE"
-          echo "## Govulncheck Results" >> "$REPORT_FILE"
-          echo '```' >> "$REPORT_FILE"
-          cat govulncheck-report.txt >> "$REPORT_FILE" 2>/dev/null || echo "No results" >> "$REPORT_FILE"
-          echo '```' >> "$REPORT_FILE"
-          echo "" >> "$REPORT_FILE"
-          echo "## Nancy Results" >> "$REPORT_FILE"
-          echo '```json' >> "$REPORT_FILE"
-          cat nancy-report.json >> "$REPORT_FILE" 2>/dev/null || echo "{}" >> "$REPORT_FILE"
-          echo '```' >> "$REPORT_FILE"
-          echo "" >> "$REPORT_FILE"
-          echo "## Gosec Results" >> "$REPORT_FILE"
-          echo "See SARIF file: gosec-results.sarif" >> "$REPORT_FILE"
+          {
+            echo "# Security Scan Report"
+            echo ""
+            echo "**Date:** $(date '+%Y-%m-%d %H:%M:%S')"
+            echo "**Status:** ${STATUS}"
+            echo "**Epoch:** ${EPOCH}"
+            echo "**Source Branch:** development"
+            echo "**Trigger:** ${{ github.event_name }}"
+            echo ""
 
-          cp gosec-results.sarif ".github/security-reports/gosec_${TIMESTAMP}.sarif" 2>/dev/null || true
-          cp trivy-results.sarif ".github/security-reports/trivy_${TIMESTAMP}.sarif" 2>/dev/null || true
+            echo "## Govulncheck Results"
+            echo '```text'
+            cat govulncheck-report.txt 2>/dev/null || echo "No results"
+            echo '```'
+            echo ""
+
+            echo "## Nancy Results"
+            echo '```json'
+            cat nancy-report.json 2>/dev/null || echo "{}"
+            echo '```'
+            echo ""
+
+            echo "## Staticcheck Results"
+            echo '```text'
+            cat staticcheck-report.txt 2>/dev/null || echo "Not executed"
+            echo '```'
+            echo ""
+
+            echo "## Go-Critic Results"
+            echo '```text'
+            cat gocritic-report.txt 2>/dev/null || echo "Not executed"
+            echo '```'
+            echo ""
+
+            echo "## Gosec Results"
+            echo "SARIF: gosec_${TIMESTAMP}.sarif"
+            echo ""
+
+            echo "## Trivy Results"
+            echo "SARIF: trivy_${TIMESTAMP}.sarif"
+
+          } > "$REPORT_FILE"
+
+          cp gosec-results.sarif \
+            ".github/security-reports/gosec_${TIMESTAMP}.sarif" 2>/dev/null || true
+
+          cp trivy-results.sarif \
+            ".github/security-reports/trivy_${TIMESTAMP}.sarif" 2>/dev/null || true
 
           echo "Report created: $REPORT_FILE"
 
+      # ========================================
+      # CLEANUP OLD REPORTS
+      # ========================================
+
       - name: Cleanup Old Reports
-        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.cleanup_reports) }}
+        if: >-
+          ${{
+            always() &&
+            (github.event_name != 'workflow_dispatch' || inputs.cleanup_reports)
+          }}
         run: |
-          RETENTION=${{ github.event.inputs.retention_days || 3 }}
-          cd .github/security-reports || exit 0
+          RETENTION="${{ inputs.retention_days || 3 }}"
+
+          REPORT_DIR=".github/security-reports"
+
+          mkdir -p "$REPORT_DIR"
+
           CURRENT_EPOCH=$(date +%s)
           RETENTION_SECS=$((RETENTION * 86400))
 
+          cd "$REPORT_DIR"
+
           for file in scan_*_*.md; do
-            if [ -f "$file" ]; then
-              FILE_EPOCH=$(echo "$file" | grep -oP '\d{10}(?=\.md)')
-              if [ -n "$FILE_EPOCH" ]; then
-                AGE=$((CURRENT_EPOCH - FILE_EPOCH))
-                if [ $AGE -gt $RETENTION_SECS ]; then
-                  echo "Deleting old report: $file (age: $((AGE/86400)) days)"
-                  rm -f "$file"
-                  DATETIME=$(echo "$file" | grep -oP '\d{8}_\d{6}')
-                  rm -f "gosec_${DATETIME}.sarif" 2>/dev/null || true
-                  rm -f "trivy_${DATETIME}.sarif" 2>/dev/null || true
-                fi
+            [ -f "$file" ] || continue
+
+            FILE_EPOCH=$(echo "$file" | grep -oP '\d{10}(?=\.md$)' || true)
+
+            [ -n "$FILE_EPOCH" ] || continue
+
+            AGE=$((CURRENT_EPOCH - FILE_EPOCH))
+
+            if [ "$AGE" -gt "$RETENTION_SECS" ]; then
+
+              echo "Deleting old report: $file"
+
+              DATETIME=$(echo "$file" | grep -oP '\d{8}_\d{6}' || true)
+
+              rm -f "$file"
+
+              if [ -n "$DATETIME" ]; then
+                rm -f "gosec_${DATETIME}.sarif"
+                rm -f "trivy_${DATETIME}.sarif"
               fi
+
             fi
           done
-          cd ..
 
-      - name: Commit Reports
-        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.commit_reports) }}
+      # ========================================
+      # EXPORT REPORT ARTIFACT
+      # ========================================
+
+      - name: Upload Security Reports Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: .github/security-reports/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # ==========================================
+  # JOB 2: PUBLISH REPORTS THROUGH PULL REQUEST
+  # ==========================================
+
+  publish-security-reports:
+    name: Publish Security Reports PR
+    runs-on: ubuntu-latest
+
+    needs:
+      - golang-security
+
+    if: >-
+      ${{
+        always() &&
+        needs.golang-security.result != 'cancelled' &&
+        (github.event_name != 'workflow_dispatch' || inputs.commit_reports)
+      }}
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+
+      # ----------------------------------------
+      # Checkout master
+      # ----------------------------------------
+
+      - name: Checkout Master
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      # ----------------------------------------
+      # Download generated reports
+      # ----------------------------------------
+
+      - name: Download Security Reports
+        uses: actions/download-artifact@v4
+        with:
+          name: security-reports
+          path: .github/security-reports/
+
+      # ----------------------------------------
+      # Validate reports
+      # ----------------------------------------
+
+      - name: Validate Security Reports
         run: |
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
+          echo "Security reports:"
+          find .github/security-reports -type f -maxdepth 1 -print
 
-          git add .github/security-reports/
-
-          if git diff --staged --quiet; then
-            echo "No changes to commit"
-          else
-            git commit -m "chore: security scan report $(date '+%Y-%m-%d %H:%M:%S') [skip ci]"
-            git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
-            git push origin "HEAD:${{ github.ref_name }}"
+          if [ -z "$(find .github/security-reports -type f -print -quit)" ]; then
+            echo "No security reports generated."
+            exit 1
           fi
+
+      # ----------------------------------------
+      # Create or Update Pull Request
+      # ----------------------------------------
+
+      - name: Create or Update Security Reports PR
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+          branch: automation/security-reports
+          base: master
+
+          delete-branch: false
+
+          title: "chore: update security scan reports"
+
+          commit-message: "chore: update security scan reports [skip ci]"
+
+          body: |
+            ## Automated Security Scan Reports
+
+            This pull request contains automatically generated security reports.
+
+            ### Scanners
+            - Gosec
+            - Nancy
+            - Govulncheck
+            - Trivy
+            - Staticcheck
+            - Go-Critic
+
+            ### Source
+            - Branch: development
+            - Target: master
+            - Trigger: ${{ github.event_name }}
+
+            ### Maintenance
+            Reports are automatically cleaned according to the configured retention period.
+
+            This PR is maintained by GitHub Actions.
+
+          add-paths: |
+            .github/security-reports/
+
+          labels: |
+            security
+            automated
+            reports

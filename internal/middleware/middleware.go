@@ -1,7 +1,9 @@
 package middleware
 
 import (
+	"math/rand/v2"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,10 +17,15 @@ import (
 
 type MiddlewareFactory func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error)
 
+type MiddlewareEntry struct {
+	Factory MiddlewareFactory
+	Order   int
+}
+
 type MiddlewareRegistry struct {
-	mu        sync.RWMutex
-	factories map[string]MiddlewareFactory
-	enabled   map[string]bool
+	mu      sync.RWMutex
+	Entries map[string]MiddlewareEntry
+	Enabled map[string]bool
 }
 
 var (
@@ -29,34 +36,46 @@ var (
 func GetGlobalMiddlewareRegistry() *MiddlewareRegistry {
 	registryOnce.Do(func() {
 		globalMiddlewareRegistry = &MiddlewareRegistry{
-			factories: make(map[string]MiddlewareFactory),
-			enabled:   make(map[string]bool),
+			Entries: make(map[string]MiddlewareEntry),
+			Enabled: make(map[string]bool),
 		}
 	})
 	return globalMiddlewareRegistry
 }
 
 func RegisterMiddleware(name string, factory MiddlewareFactory) {
-	GetGlobalMiddlewareRegistry().Register(name, factory)
+	RegisterMiddlewareWithOrder(name, 0, factory)
+}
+
+// RegisterMiddlewareWithOrder registers a middleware with an explicit
+// execution order. Lower order runs first. Middlewares sharing the same order
+// are shuffled on boot, so a file that cares about relative position must use
+// a distinct number.
+func RegisterMiddlewareWithOrder(name string, order int, factory MiddlewareFactory) {
+	GetGlobalMiddlewareRegistry().RegisterWithOrder(name, order, factory)
 }
 
 func (r *MiddlewareRegistry) Register(name string, factory MiddlewareFactory) {
+	r.RegisterWithOrder(name, 0, factory)
+}
+
+func (r *MiddlewareRegistry) RegisterWithOrder(name string, order int, factory MiddlewareFactory) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.factories[name] = factory
-	r.enabled[name] = true
+	r.Entries[name] = MiddlewareEntry{Factory: factory, Order: order}
+	r.Enabled[name] = true
 }
 
 func (r *MiddlewareRegistry) SetEnabled(name string, enabled bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.enabled[name] = enabled
+	r.Enabled[name] = enabled
 }
 
 func (r *MiddlewareRegistry) IsEnabled(name string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if enabled, exists := r.enabled[name]; exists {
+	if enabled, exists := r.Enabled[name]; exists {
 		return enabled
 	}
 	return true
@@ -65,8 +84,8 @@ func (r *MiddlewareRegistry) IsEnabled(name string) bool {
 func (r *MiddlewareRegistry) GetNames() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.factories))
-	for name := range r.factories {
+	names := make([]string, 0, len(r.Entries))
+	for name := range r.Entries {
 		names = append(names, name)
 	}
 	return names
@@ -80,33 +99,59 @@ func (r *MiddlewareRegistry) ApplyConfig(cfg *config.Config) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	for name := range r.factories {
-		r.enabled[name] = cfg.Middleware.IsEnabled(name)
+	for name := range r.Entries {
+		r.Enabled[name] = cfg.Middleware.IsEnabled(name)
 	}
 }
 
 func (r *MiddlewareRegistry) AutoDiscoverMiddlewares(cfg *config.Config, logger *logger.Logger) []echo.MiddlewareFunc {
-	var middlewares []echo.MiddlewareFunc
+	type item struct {
+		name    string
+		order   int
+		factory MiddlewareFactory
+	}
 
+	var items []item
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	for name, factory := range r.factories {
+	for name, entry := range r.Entries {
 		// Read the enabled flag directly instead of calling IsEnabled (which
 		// re-acquires RLock and would self-deadlock once a writer is pending).
-		if r.enabled[name] {
-			logger.Debug("Creating middleware", "name", name)
-			mw, err := factory(cfg, logger)
-			if err != nil {
-				logger.Error("Failed to create middleware", err, "name", name)
-				continue
-			}
-			if mw != nil {
-				middlewares = append(middlewares, mw)
-				logger.Info("Auto-registered middleware", "middleware", name)
-			}
+		if r.Enabled[name] {
+			items = append(items, item{name: name, order: entry.Order, factory: entry.Factory})
 		} else {
 			logger.Debug("Middleware disabled via config", "middleware", name)
+		}
+	}
+	r.mu.RUnlock()
+
+	sort.SliceStable(items, func(i, j int) bool { return items[i].order < items[j].order })
+
+	// Same order = no defined relative position: shuffle that group on every
+	// boot so callers never accidentally depend on map iteration order.
+	for i := 0; i < len(items); {
+		j := i + 1
+		for j < len(items) && items[j].order == items[i].order {
+			j++
+		}
+		if j-i > 1 {
+			rand.Shuffle(j-i, func(a, b int) {
+				items[i+a], items[i+b] = items[i+b], items[i+a]
+			})
+		}
+		i = j
+	}
+
+	var middlewares []echo.MiddlewareFunc
+	for _, it := range items {
+		logger.Debug("Creating middleware", "name", it.name, "order", it.order)
+		mw, err := it.factory(cfg, logger)
+		if err != nil {
+			logger.Error("Failed to create middleware", err, "name", it.name)
+			continue
+		}
+		if mw != nil {
+			middlewares = append(middlewares, mw)
+			logger.Info("Auto-registered middleware", "middleware", it.name, "order", it.order)
 		}
 	}
 
@@ -114,15 +159,15 @@ func (r *MiddlewareRegistry) AutoDiscoverMiddlewares(cfg *config.Config, logger 
 }
 
 func init() {
-	RegisterMiddleware("request_id", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("request_id", 20, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		return RequestID(), nil
 	})
 
-	RegisterMiddleware("logger", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("logger", 30, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		return Logger(logger), nil
 	})
 
-	RegisterMiddleware("permission_check", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("permission_check", 80, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		blockedMethods := viper.GetStringSlice("middleware.permission_check.blocked_methods")
 		blockedPaths := viper.GetStringSlice("middleware.permission_check.blocked_paths")
 		if len(blockedMethods) == 0 {
@@ -181,6 +226,7 @@ func Logger(l *logger.Logger) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			start := time.Now()
+			ll := l.WithContext(c.Request().Context())
 
 			err := next(c)
 
@@ -188,13 +234,30 @@ func Logger(l *logger.Logger) echo.MiddlewareFunc {
 			status := c.Response().Status
 			method := c.Request().Method
 			path := c.Request().URL.Path
+			requestID, _ := c.Get("X-Request-ID").(string)
+			if requestID == "" {
+				requestID = c.Response().Header().Get("X-Request-ID")
+			}
+			correlationID := c.Request().Header.Get("X-Correlation-ID")
+			if correlationID == "" {
+				correlationID = requestID
+			}
+
+			fields := []any{
+				"request_id", requestID,
+				"correlation_id", correlationID,
+				"status", status,
+				"method", method,
+				"path", path,
+				"latency", latency.String(),
+			}
 
 			if status >= 500 {
-				l.Error("request failed", nil, "status", status, "method", method, "path", path, "latency", latency.String())
+				ll.Error("request failed", nil, fields...)
 			} else if status >= 400 {
-				l.Warn("request", "status", status, "method", method, "path", path, "latency", latency.String())
+				ll.Warn("request", fields...)
 			} else {
-				l.Info("request", "status", status, "method", method, "path", path, "latency", latency.String())
+				ll.Info("request", fields...)
 			}
 
 			return err

@@ -78,7 +78,7 @@ store/
 stackyrd
 ISSUE_TASK.md
 PLUGIN.md
-docs/superpowers
+docs/superpowers/*
 
 # Scripts
 scripts/assets

@@ -100,11 +100,6 @@
 			"key": "grafanaUid",
 			"value": "demo-dash",
 			"description": "Captured by 'Grafana — Create Dashboard'. Service disabled by default."
-		},
-		{
-			"key": "webhookSecret",
-			"value": "whsec-test-secret",
-			"description": "HMAC-SHA256 key for X-Webhook-Signature demo (webhook.secret)."
 		}
 	],
 	"event": [
@@ -283,7 +278,7 @@
 				},
 				{
 					"name": "Platform — Runtime config (safe subset)",
-					"description": "`GET /api/v1/config`. Returns safe blocks: app, server, services, middleware, mcp, metrics, log, audit, tracing. Secrets (auth.secret, mcp.token, DB passwords, minio keys, grafana key, webhook secret, encryption key) are `json:\"-\"`; response also sets `secrets_redacted: true`. Requires the API key.",
+					"description": "`GET /api/v1/config`. Returns safe blocks: app, server, services, middleware, mcp, metrics, log, audit, tracing. Secrets (auth.secret, mcp.token, DB passwords, minio keys, grafana key, encryption key) are `json:\"-\"`; response also sets `secrets_redacted: true`. Requires the API key.",
 					"request": {
 						"method": "GET",
 						"header": [
@@ -2004,111 +1999,6 @@
 								"type": "text/javascript",
 								"exec": [
 									"pm.test('200/403/404', function () { pm.expect(pm.response.code).to.be.oneOf([200, 403, 404]); });"
-								]
-							}
-						}
-					]
-				}
-			]
-		},
-		{
-			"name": "09 · Webhook (inbound HMAC)",
-			"description": "Inbound `ANY {{apiBase}}/webhook` (`pkg/webhook/handler.go`, mounted `RouterCustom`). Expects `WebhookEvent{id,type,timestamp,data,signature}`, verifies `X-Webhook-Signature` HMAC-SHA256. **Inactive unless `webhook.enabled=true`** (no webhook block in default config → 404). Pre-request script signs the body with `{{webhookSecret}}`.",
-			"item": [
-				{
-					"name": "Webhook — POST signed event",
-					"description": "Sends a signed event. Pre-request computes `X-Webhook-Signature` via CryptoJS HMAC-SHA256 over the raw body.",
-					"request": {
-						"method": "POST",
-						"header": [
-							{
-								"key": "Content-Type",
-								"value": "application/json"
-							},
-							{
-								"key": "X-Request-ID",
-								"value": "{{requestId}}"
-							},
-							{
-								"key": "X-Webhook-Signature",
-								"value": "{{webhookSig}}"
-							},
-							{
-								"key": "X-Webhook-Timestamp",
-								"value": "{{timestamp}}"
-							}
-						],
-						"url": "{{apiBase}}/webhook",
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"id\": \"evt-postman-1\",\n  \"type\": \"order.created\",\n  \"timestamp\": \"{{timestamp}}\",\n  \"data\": { \"order_id\": \"{{orderId}}\", \"source\": \"postman\" }\n}",
-							"options": {
-								"raw": {
-									"language": "json"
-								}
-							}
-						}
-					},
-					"event": [
-						{
-							"listen": "prerequest",
-							"script": {
-								"type": "text/javascript",
-								"exec": [
-									"var body = pm.request.body.raw;",
-									"var secret = pm.collectionVariables.get('webhookSecret') || 'whsec-test-secret';",
-									"try {",
-									"    var sig = CryptoJS.HmacSHA256(body, secret).toString(CryptoJS.enc.Hex);",
-									"    pm.variables.set('webhookSig', sig);",
-									"    pm.request.headers.upsert({ key: 'X-Webhook-Signature', value: sig });",
-									"} catch (e) { console.log('CryptoJS unavailable, sending unsigned: ' + e); }"
-								]
-							}
-						},
-						{
-							"listen": "test",
-							"script": {
-								"type": "text/javascript",
-								"exec": [
-									"pm.test('200 or 404 disabled', function () { pm.expect(pm.response.code).to.be.oneOf([200, 202, 404]); });"
-								]
-							}
-						}
-					]
-				},
-				{
-					"name": "Webhook — POST unsigned (negative)",
-					"description": "Same event with **no** signature → expect 401/400 when enabled, 404 when disabled.",
-					"request": {
-						"method": "POST",
-						"header": [
-							{
-								"key": "Content-Type",
-								"value": "application/json"
-							},
-							{
-								"key": "X-Request-ID",
-								"value": "{{requestId}}"
-							}
-						],
-						"url": "{{apiBase}}/webhook",
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"id\": \"evt-postman-2\",\n  \"type\": \"order.created\",\n  \"timestamp\": \"{{timestamp}}\",\n  \"data\": {}\n}",
-							"options": {
-								"raw": {
-									"language": "json"
-								}
-							}
-						}
-					},
-					"event": [
-						{
-							"listen": "test",
-							"script": {
-								"type": "text/javascript",
-								"exec": [
-									"pm.test('401/400 or 404 disabled', function () { pm.expect(pm.response.code).to.be.oneOf([400, 401, 404]); });"
 								]
 							}
 						}

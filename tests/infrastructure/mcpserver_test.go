@@ -272,24 +272,6 @@ func TestHandler_DBPGExec_Gated(t *testing.T) {
 	assert.Contains(t, res, "tool disabled")
 }
 
-func TestHandler_DBMongoWrite_Gated(t *testing.T) {
-	res := postMCP(t, dbCallBody(t, `"action":"mongo_write","op":"delete_many","collection":"users","filter":"{}"`))
-	assert.Contains(t, res, "-32603")
-	assert.Contains(t, res, "tool disabled")
-}
-
-func TestHandler_DBRedisWrite_Gated(t *testing.T) {
-	res := postMCP(t, dbCallBody(t, `"action":"redis_write","op":"delete","key":"k"`))
-	assert.Contains(t, res, "-32603")
-	assert.Contains(t, res, "tool disabled")
-}
-
-func TestHandler_DBMongoFind_BadFilter(t *testing.T) {
-	res := postMCP(t, dbCallBody(t, `"action":"mongo_find","collection":"users","filter":"{oops"`))
-	assert.Contains(t, res, "-32603")
-	assert.Contains(t, res, "tool disabled")
-}
-
 func TestMCPServer_Name(t *testing.T) {
 	m := &infrastructure.MCPServer{}
 	assert.Equal(t, "MCP", m.Name())

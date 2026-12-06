@@ -103,7 +103,6 @@ stackyrd/
 │   ├── resilience/                    # Circuit breaker, retry, timeout, health checks
 │   ├── testing/                       # Test helpers and mocks
 │   ├── utils/                         # General utilities
-│   ├── webhook/                       # Webhook handler
 │   └── websocket/                     # WebSocket handler
 ├── scripts/                           # Build, Docker, packaging, code generators
 ├── tests/                             # Integration & unit tests

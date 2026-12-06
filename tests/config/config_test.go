@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"encoding/json"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"stackyrd/config"
 
 	"github.com/spf13/viper"
 )
@@ -24,7 +26,7 @@ func TestSaveTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := SaveTheme("ocean_blue"); err != nil {
+	if err := config.SaveTheme("ocean_blue"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -43,31 +45,16 @@ func TestSaveTheme(t *testing.T) {
 
 func TestSaveThemeNoFile(t *testing.T) {
 	viper.Reset()
-	if err := SaveTheme("ocean_blue"); err == nil {
+	if err := config.SaveTheme("ocean_blue"); err == nil {
 		t.Fatal("expected error when no config file is loaded")
 	}
 }
 
 func TestSecretsAreNotSerialized(t *testing.T) {
-	cfg := Config{
-		Auth: AuthConfig{Type: "apikey", Secret: "AUTH_SECRET_VALUE"},
-		MCP:  MCPConfig{Enabled: true, Token: "MCP_TOKEN_VALUE"},
-		Redis: RedisConfig{
-			Password: "REDIS_PASSWORD_VALUE",
-		},
-		Postgres: PostgresConfig{Connections: []PostgresConnectionConfig{
-			{Password: "PG_PASSWORD_VALUE"},
-		}},
-		MinIO: MinIOConfig{
-			AccessKeyID:     "MINIO_ACCESS_VALUE",
-			SecretAccessKey: "MINIO_SECRET_VALUE",
-		},
-		Grafana: GrafanaConfig{
-			APIKey:   "GRAFANA_KEY_VALUE",
-			Password: "GRAFANA_PASSWORD_VALUE",
-		},
-		Webhook: WebhookConfig{Secret: "WEBHOOK_SECRET_VALUE"},
-		Encryption: EncryptionConfig{
+	cfg := config.Config{
+		Auth: config.AuthConfig{Type: "apikey", Secret: "AUTH_SECRET_VALUE"},
+		MCP:  config.MCPConfig{Enabled: true, Token: "MCP_TOKEN_VALUE"},
+		Encryption: config.EncryptionConfig{
 			Key: "ENCRYPTION_KEY_VALUE",
 		},
 	}
@@ -77,9 +64,7 @@ func TestSecretsAreNotSerialized(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, secret := range []string{
-		"AUTH_SECRET_VALUE", "MCP_TOKEN_VALUE", "REDIS_PASSWORD_VALUE",
-		"PG_PASSWORD_VALUE", "MINIO_ACCESS_VALUE", "MINIO_SECRET_VALUE",
-		"GRAFANA_KEY_VALUE", "GRAFANA_PASSWORD_VALUE", "WEBHOOK_SECRET_VALUE",
+		"AUTH_SECRET_VALUE", "MCP_TOKEN_VALUE",
 		"ENCRYPTION_KEY_VALUE",
 	} {
 		if strings.Contains(string(data), secret) {

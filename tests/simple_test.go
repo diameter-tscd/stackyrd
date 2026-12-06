@@ -78,9 +78,6 @@ func TestConfig_MiddlewareDisabled(t *testing.T) {
 func TestConfig_InfraDefaults(t *testing.T) {
 	cfg, err := config.LoadConfig()
 	assert.NoError(t, err)
-	assert.False(t, cfg.Redis.Enabled)
-	assert.False(t, cfg.Kafka.Enabled)
-	assert.False(t, cfg.Mongo.Enabled)
 	assert.False(t, cfg.Cron.Enabled)
 }
 

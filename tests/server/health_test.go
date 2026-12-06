@@ -1,4 +1,4 @@
-package server
+package server_test
 
 import (
 	"net/http"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"stackyrd/config"
+	"stackyrd/internal/server"
 	"stackyrd/pkg/infrastructure"
 	"stackyrd/pkg/logger"
 )
@@ -16,9 +17,9 @@ func TestReadinessEndpointsBeforeInit(t *testing.T) {
 	cfg.Server.Port = "0"
 	l := logger.NewQuiet(false, nil)
 
-	s := New(cfg, l)
-	s.infraInitManager = infrastructure.NewInfraInitManager(l)
-	s.registerHealthEndpoints()
+	s := server.New(cfg, l)
+	s.InfraInitManager = infrastructure.NewInfraInitManager(l)
+	s.RegisterHealthEndpoints()
 
 	cases := []struct {
 		path string
@@ -32,7 +33,7 @@ func TestReadinessEndpointsBeforeInit(t *testing.T) {
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		rec := httptest.NewRecorder()
-		s.e.ServeHTTP(rec, req)
+		s.Echo().ServeHTTP(rec, req)
 		if rec.Code != tc.want {
 			t.Fatalf("%s status = %d, want %d (body: %s)", tc.path, rec.Code, tc.want, rec.Body.String())
 		}
@@ -46,13 +47,13 @@ func TestConfigEndpointRedactsSecrets(t *testing.T) {
 	cfg.MCP.Token = "MCP_TOKEN_VALUE"
 	cfg.Auth.Secret = "AUTH_SECRET_VALUE"
 
-	s := New(cfg, logger.NewQuiet(false, nil))
-	s.infraInitManager = infrastructure.NewInfraInitManager(s.logger)
-	s.registerHealthEndpoints()
+	s := server.New(cfg, logger.NewQuiet(false, nil))
+	s.InfraInitManager = infrastructure.NewInfraInitManager(s.Logger())
+	s.RegisterHealthEndpoints()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/config", nil)
 	rec := httptest.NewRecorder()
-	s.e.ServeHTTP(rec, req)
+	s.Echo().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
@@ -67,3 +68,4 @@ func TestConfigEndpointRedactsSecrets(t *testing.T) {
 		t.Fatalf("config response missing secrets_redacted: %s", body)
 	}
 }
+

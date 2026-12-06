@@ -1,8 +1,10 @@
-package response
+package response_test
 
 import (
 	"net/http"
 	"testing"
+
+	"stackyrd/pkg/response"
 
 	"github.com/labstack/echo/v4"
 )
@@ -25,7 +27,7 @@ func BenchmarkSuccess(b *testing.B) {
 
 	b.ResetTimer()
 	for b.Loop() {
-		_ = Success(c, map[string]string{"key": "value"})
+		_ = response.Success(c, map[string]string{"key": "value"})
 	}
 }
 
@@ -39,7 +41,7 @@ func BenchmarkError(b *testing.B) {
 
 	b.ResetTimer()
 	for b.Loop() {
-		_ = Error(c, http.StatusBadRequest, "BAD_REQUEST", "something went wrong")
+		_ = response.Error(c, http.StatusBadRequest, "BAD_REQUEST", "something went wrong")
 	}
 }
 
@@ -51,11 +53,11 @@ func BenchmarkSuccessWithMeta(b *testing.B) {
 	w := &dummyWriter{header: make(http.Header)}
 	c := e.NewContext(req, w)
 
-	meta := CalculateMeta(1, 20, 150)
+	meta := response.CalculateMeta(1, 20, 150)
 
 	b.ResetTimer()
 	for b.Loop() {
-		_ = SuccessWithMeta(c, map[string]string{"key": "value"}, meta)
+		_ = response.SuccessWithMeta(c, map[string]string{"key": "value"}, meta)
 	}
 }
 
@@ -69,7 +71,7 @@ func BenchmarkCreated(b *testing.B) {
 
 	b.ResetTimer()
 	for b.Loop() {
-		_ = Created(c, map[string]string{"key": "value"})
+		_ = response.Created(c, map[string]string{"key": "value"})
 	}
 }
 
@@ -83,6 +85,6 @@ func BenchmarkGetCorrelationID(b *testing.B) {
 
 	b.ResetTimer()
 	for b.Loop() {
-		_ = getCorrelationID(c)
+		_ = response.GetCorrelationID(c)
 	}
 }

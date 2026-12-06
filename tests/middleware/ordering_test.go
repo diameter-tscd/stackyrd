@@ -1,4 +1,4 @@
-package middleware
+package middleware_test
 
 import (
 	"net/http"
@@ -7,15 +7,16 @@ import (
 	"testing"
 
 	"stackyrd/config"
+	"stackyrd/internal/middleware"
 	"stackyrd/pkg/logger"
 
 	"github.com/labstack/echo/v4"
 )
 
 func TestMiddlewareOrdering(t *testing.T) {
-	registry := &MiddlewareRegistry{
-		entries: make(map[string]middlewareEntry),
-		enabled: make(map[string]bool),
+	registry := &middleware.MiddlewareRegistry{
+		Entries: make(map[string]middleware.MiddlewareEntry),
+		Enabled: make(map[string]bool),
 	}
 
 	var order []string
@@ -52,8 +53,11 @@ func TestMiddlewareOrdering(t *testing.T) {
 
 func TestMiddlewareEqualOrderIsRandomized(t *testing.T) {
 	var order []string
-	newRegistry := func() *MiddlewareRegistry {
-		r := &MiddlewareRegistry{entries: make(map[string]middlewareEntry), enabled: make(map[string]bool)}
+	newRegistry := func() *middleware.MiddlewareRegistry {
+		r := &middleware.MiddlewareRegistry{
+			Entries: make(map[string]middleware.MiddlewareEntry),
+			Enabled: make(map[string]bool),
+		}
 		for _, name := range []string{"alpha", "beta"} {
 			name := name
 			r.RegisterWithOrder(name, 50, func(_ *config.Config, _ *logger.Logger) (echo.MiddlewareFunc, error) {

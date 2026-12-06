@@ -1,16 +1,18 @@
-package middleware
+package middleware_test
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"stackyrd/internal/middleware"
+
 	"github.com/labstack/echo/v4"
 )
 
 func TestAPIKeyAuth(t *testing.T) {
 	e := echo.New()
-	e.Use(APIKeyAuth("secret-key", "/health"))
+	e.Use(middleware.APIKeyAuth("secret-key", "/health"))
 	e.GET("/x", func(c echo.Context) error { return c.String(http.StatusOK, "ok") })
 	e.GET("/health", func(c echo.Context) error { return c.String(http.StatusOK, "ok") })
 	e.OPTIONS("/x", func(c echo.Context) error { return c.NoContent(http.StatusNoContent) })
@@ -52,7 +54,7 @@ func TestAPIKeyAuth(t *testing.T) {
 
 func TestAPIKeyAuthFailsClosedWithoutSecret(t *testing.T) {
 	e := echo.New()
-	e.Use(APIKeyAuth(""))
+	e.Use(middleware.APIKeyAuth(""))
 	e.GET("/x", func(c echo.Context) error { return c.String(http.StatusOK, "ok") })
 
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)

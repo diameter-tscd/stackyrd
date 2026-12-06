@@ -57,30 +57,6 @@ func typed[T any](d *Dependencies, name string) *T {
 	return v
 }
 
-func (d *Dependencies) Redis() *infrastructure.RedisManager {
-	return typed[infrastructure.RedisManager](d, "redis")
-}
-
-func (d *Dependencies) Postgres() *infrastructure.PostgresConnectionManager {
-	return typed[infrastructure.PostgresConnectionManager](d, "postgres")
-}
-
-func (d *Dependencies) Mongo() *infrastructure.MongoConnectionManager {
-	return typed[infrastructure.MongoConnectionManager](d, "mongo")
-}
-
-func (d *Dependencies) Kafka() *infrastructure.KafkaManager {
-	return typed[infrastructure.KafkaManager](d, "kafka")
-}
-
-func (d *Dependencies) Grafana() *infrastructure.GrafanaManager {
-	return typed[infrastructure.GrafanaManager](d, "grafana")
-}
-
-func (d *Dependencies) MinIO() *infrastructure.MinIOManager {
-	return typed[infrastructure.MinIOManager](d, "minio")
-}
-
 func (d *Dependencies) Cron() *infrastructure.CronManager {
 	return typed[infrastructure.CronManager](d, "cron")
 }

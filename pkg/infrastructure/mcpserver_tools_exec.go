@@ -15,7 +15,7 @@ import (
 func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	enabled := eff.toolsExec || eff.execEnabled
+	enabled := eff.ToolsExec || eff.ExecEnabled
 	timeout := eff.execTimeout
 	maxOut := eff.execMaxOutput
 	allowed := eff.execAllowed
@@ -32,7 +32,7 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 		return `{"error":"param 'command' is required"}`, true
 	}
 	// Reject shell operators unless explicitly opted in.
-	if !allowShellOps && hasShellOps(cmdStr) {
+	if !allowShellOps && HasShellOps(cmdStr) {
 		return `{"error":"shell operators not allowed (; | & > < \n $() backticks); set mcp.exec_allow_shell_ops=true to enable shell syntax"}`, true
 	}
 	// Deny-list (always enforced) + allowlist (empty = deny all unless allowAll).
@@ -58,7 +58,7 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 		stdinStr = argString(args, "input")
 	}
 	// Per-call timeout, clamped to [1s, 60s].
-	timeout = clampExecTimeout(args, timeout)
+	timeout = ClampExecTimeout(args, timeout)
 	if timeout <= 0 {
 		timeout = time.Second
 	}
@@ -70,7 +70,7 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	if workdir == "" {
 		workdir = workdirRoot
 	}
-	absWorkdir, err := execWorkdirAbs(workdirRoot, workdir)
+	absWorkdir, err := ExecWorkdirAbs(workdirRoot, workdir)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error()}), true
 	}
@@ -149,7 +149,7 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	return marshalJSON(result), exitCode != 0
 }
 
-func hasShellOps(s string) bool {
+func HasShellOps(s string) bool {
 	return strings.ContainsAny(s, ";|&><\n\r`") || strings.Contains(s, "$(")
 }
 
@@ -170,7 +170,7 @@ func shellArgsFrom(args map[string]any) []string {
 	return out
 }
 
-func clampExecTimeout(args map[string]any, def time.Duration) time.Duration {
+func ClampExecTimeout(args map[string]any, def time.Duration) time.Duration {
 	if v, ok := args["timeout"]; ok {
 		var t int
 		switch n := v.(type) {
@@ -189,7 +189,7 @@ func clampExecTimeout(args map[string]any, def time.Duration) time.Duration {
 }
 
 // execWorkdirAbs resolves `rel` under `root`, rejecting escapes (incl. symlinks).
-func execWorkdirAbs(root, rel string) (string, error) {
+func ExecWorkdirAbs(root, rel string) (string, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		root = "."

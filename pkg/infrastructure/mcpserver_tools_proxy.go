@@ -106,7 +106,7 @@ func (m *MCPServer) toolServiceProxy(args map[string]any) (string, bool) {
 	if len(eff.serviceCallMethods) > 0 {
 		if _, ok := eff.serviceCallMethods[method]; !ok {
 			eff.mu.RUnlock()
-			return marshalJSON(map[string]any{"error": "method not allowed: " + method, "allowed": sortedMethods(eff.serviceCallMethods)}), true
+			return marshalJSON(map[string]any{"error": "method not allowed: " + method, "allowed": SortedMethods(eff.serviceCallMethods)}), true
 		}
 	} else if method != "GET" {
 		eff.mu.RUnlock()
@@ -274,7 +274,7 @@ func (m *MCPServer) doServiceProxyRequest(port, wire, method, fullPath, query, b
 	}), resp.StatusCode >= 400
 }
 
-func sortedMethods(set map[string]struct{}) []string {
+func SortedMethods(set map[string]struct{}) []string {
 	out := make([]string, 0, len(set))
 	for k := range set {
 		out = append(out, k)

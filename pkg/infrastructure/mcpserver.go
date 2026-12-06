@@ -89,8 +89,8 @@ func (m *MCPServer) getIdentity() InstanceIdentity {
 	}
 	mcpSingletonMu.RUnlock()
 	now := time.Now()
-	if m != nil && !m.startTime.IsZero() {
-		now = m.startTime
+	if m != nil && !m.StartTime.IsZero() {
+		now = m.StartTime
 	}
 	return resolveIdentity(now)
 }
@@ -100,7 +100,7 @@ func (m *MCPServer) getIdentity() InstanceIdentity {
 // fall back to the global singleton in that case instead of duplicating the
 // lookup in every tool.
 func (m *MCPServer) resolveEffective() *MCPServer {
-	if m != nil && !m.startTime.IsZero() {
+	if m != nil && !m.StartTime.IsZero() {
 		return m
 	}
 	mcpSingletonMu.RLock()
@@ -169,7 +169,7 @@ type MCPServer struct {
 	mu                sync.RWMutex
 	initManager       *InfraInitManager
 	services          []ServiceMeta
-	startTime         time.Time
+StartTime time.Time
 	appName           string
 	appVersion        string
 	appEnv            string
@@ -200,47 +200,47 @@ type MCPServer struct {
 	proxyMu    sync.Mutex
 	proxyCache map[string]proxyEntry
 
-	execEnabled   bool
+	ExecEnabled   bool
 	execTimeout   time.Duration
 	execMaxOutput int
 	execAllowed   map[string]struct{}
 	buildInfo     map[string]any
 
-	fmEnabled       bool
-	fmRoot          string
+	FmEnabled       bool
+	FmRoot          string
 	fmMaxUpload     int64
 	fmThumbMaxBytes int64
 	fmThumbSize     int
 
-	dbEnabled bool
+	DbEnabled bool
 	dbTimeout time.Duration
 	dbMaxRows int
 
 	// Privileged tool opt-in gates (mcp.tools.*), with master-toggle fallback.
-	toolsExec          bool
-	toolsFileManager   bool
-	toolsDB            bool
-	toolsServiceCall   bool
-	toolsSystem        bool
+	ToolsExec          bool
+	ToolsFileManager   bool
+	ToolsDB            bool
+	ToolsServiceCall   bool
+	ToolsSystem        bool
 	execAllowAll       bool
 	execAllowShellOps  bool
 	execWorkdir        string
 	execDenyCommands   map[string]struct{}
 	fileManagerDeny    []string
 	fileManagerReadOnly bool
-	dbReadOnly         bool
+	DbReadOnly         bool
 	serviceCallPaths   []string
 	serviceCallMethods map[string]struct{}
 	auditLogEnabled    bool
 	auditLogPath       string
-	mcpLogLevel        int // threshold; 0=debug,1=info,2=warn,3=error (higher = quieter)
+	McpLogLevel int // threshold; 0=debug,1=info,2=warn,3=error (higher = quieter)
 }
 
 const (
-	logLevelDebug = iota
-	logLevelInfo
-	logLevelWarn
-	logLevelError
+	LogLevelDebug = iota
+	LogLevelInfo
+	LogLevelWarn
+	LogLevelError
 )
 
 var (
@@ -255,7 +255,7 @@ func (m *MCPServer) GetStatus() map[string]any {
 	for _, t := range m.toolDefs() {
 		toolNames = append(toolNames, t.Name)
 	}
-	st := m.startTime
+	st := m.StartTime
 	if st.IsZero() {
 		st = time.Now()
 	}
@@ -305,14 +305,14 @@ func (m *MCPServer) GetStatus() map[string]any {
 		"rate_limit_excludeip":       excludeList,
 		"rate_limit_tracked_ips":     tracked,
 		"rate_limit_blocked_ips":     blocked,
-		"exec_enabled":               m.execEnabled,
+		"exec_enabled":               m.ExecEnabled,
 		"exec_timeout_seconds":       int(m.execTimeout.Seconds()),
 		"exec_max_output":            m.execMaxOutput,
-		"filemanager_enabled":        m.fmEnabled,
+		"filemanager_enabled":        m.FmEnabled,
 		"filemanager_max_upload":     m.fmMaxUpload,
 		"filemanager_thumbnail_max":  m.fmThumbMaxBytes,
 		"filemanager_thumbnail_size": m.fmThumbSize,
-		"db_enabled":                 m.dbEnabled,
+		"db_enabled":                 m.DbEnabled,
 		"db_timeout_seconds":         int(m.dbTimeout.Seconds()),
 	}
 }
@@ -470,42 +470,42 @@ func init() {
 			rateLimitCooldown: cooldown,
 			rateLimitExclude:  exclude,
 			ipStates:          make(map[string]*ipState),
-			startTime:         now,
+			StartTime:         now,
 			appName:           cfg.App.Name,
 			appVersion:        cfg.App.Version,
 			appEnv:            cfg.App.Env,
 			serverPort:        cfg.Server.Port,
 			identity:          resolveIdentity(now),
-			execEnabled:       cfg.MCP.ExecEnabled,
+			ExecEnabled:       cfg.MCP.ExecEnabled,
 			execTimeout:       execTimeout,
 			execMaxOutput:     execMax,
 			execAllowed:       execAllowed,
 			buildInfo:         resolveBuildInfo(cfg),
-			fmEnabled:         cfg.MCP.FileManagerEnabled,
-			fmRoot:            fmRoot,
+			FmEnabled:         cfg.MCP.FileManagerEnabled,
+			FmRoot:            fmRoot,
 			fmMaxUpload:       fmMax,
 			fmThumbMaxBytes:   fmThumbMax,
 			fmThumbSize:       fmThumbSize,
-			dbEnabled:         cfg.MCP.DBEnabled,
+			DbEnabled:         cfg.MCP.DBEnabled,
 			dbTimeout:         dbTimeout,
 			dbMaxRows:         dbMaxRows,
-			toolsExec:         cfg.MCP.Tools.Exec,
-			toolsFileManager:  cfg.MCP.Tools.FileManager,
-			toolsDB:           cfg.MCP.Tools.DB,
-			toolsServiceCall:  cfg.MCP.Tools.ServiceCall,
-			toolsSystem:       cfg.MCP.Tools.System,
+			ToolsExec:         cfg.MCP.Tools.Exec,
+			ToolsFileManager:  cfg.MCP.Tools.FileManager,
+			ToolsDB:           cfg.MCP.Tools.DB,
+			ToolsServiceCall:  cfg.MCP.Tools.ServiceCall,
+			ToolsSystem:       cfg.MCP.Tools.System,
 			execAllowAll:      cfg.MCP.ExecAllowAll,
 			execAllowShellOps: cfg.MCP.ExecAllowShellOps,
 			execWorkdir:       strings.TrimSpace(cfg.MCP.ExecWorkdir),
 			execDenyCommands:  execDeny,
 			fileManagerDeny:   denyPaths,
 			fileManagerReadOnly: cfg.MCP.FileManagerReadOnly,
-			dbReadOnly:        cfg.MCP.DBReadOnly,
+			DbReadOnly:        cfg.MCP.DBReadOnly,
 			serviceCallPaths:  cfg.MCP.ServiceCallAllowPaths,
 			serviceCallMethods: serviceMethods,
 			auditLogEnabled:   cfg.MCP.AuditLogEnabled,
 			auditLogPath:      cfg.MCP.AuditLogPath,
-			mcpLogLevel:       parseMCPLogLevel(cfg.MCP.LogLevel),
+			McpLogLevel:       ParseMCPLogLevel(cfg.MCP.LogLevel),
 		}
 		mcpSingletonMu.Lock()
 		mcpSingleton = srv
@@ -1113,12 +1113,12 @@ func (m *MCPServer) handleResourcesRead(params json.RawMessage) (any, *jsonRPCEr
 	var data string
 	switch p.URI {
 	case "stackyrd://dashboard":
-		if !m.toolEnabled("stackyrd_dashboard") {
+		if !m.ToolEnabled("stackyrd_dashboard") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://dashboard — enable mcp.tools.system"}
 		}
 		data = m.toolDashboard()
 	case "stackyrd://resources":
-		if !m.toolEnabled("stackyrd_resources") {
+		if !m.ToolEnabled("stackyrd_resources") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://resources — enable mcp.tools.system"}
 		}
 		data = m.toolResources()
@@ -1131,63 +1131,63 @@ func (m *MCPServer) handleResourcesRead(params json.RawMessage) (any, *jsonRPCEr
 	case "stackyrd://endpoints":
 		data = m.toolEndpoints()
 	case "stackyrd://app":
-		if !m.toolEnabled("stackyrd_app") {
+		if !m.ToolEnabled("stackyrd_app") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://app — enable mcp.tools.system"}
 		}
 		data = m.toolAppInfo()
 	case "stackyrd://identity":
-		if !m.toolEnabled("stackyrd_identity") {
+		if !m.ToolEnabled("stackyrd_identity") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://identity — enable mcp.tools.system"}
 		}
 		data = m.toolIdentity()
 	case "stackyrd://cluster":
-		if !m.toolEnabled("stackyrd_cluster") {
+		if !m.ToolEnabled("stackyrd_cluster") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://cluster — enable mcp.tools.system"}
 		}
 		data = m.toolCluster()
 	case "stackyrd://memory":
-		if !m.toolEnabled("stackyrd_memory") {
+		if !m.ToolEnabled("stackyrd_memory") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://memory — enable mcp.tools.system"}
 		}
 		data = m.toolMemory()
 	case "stackyrd://goroutines":
-		if !m.toolEnabled("stackyrd_goroutines") {
+		if !m.ToolEnabled("stackyrd_goroutines") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://goroutines — enable mcp.tools.system"}
 		}
 		data = m.toolGoroutines()
 	case "stackyrd://config":
-		if !m.toolEnabled("stackyrd_config") {
+		if !m.ToolEnabled("stackyrd_config") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://config — enable mcp.tools.system"}
 		}
 		data = m.toolConfig()
 	case "stackyrd://cron":
-		if !m.toolEnabled("stackyrd_cron") {
+		if !m.ToolEnabled("stackyrd_cron") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://cron — enable mcp.tools.system"}
 		}
 		data = m.toolCron()
 	case "stackyrd://build":
-		if !m.toolEnabled("stackyrd_build") {
+		if !m.ToolEnabled("stackyrd_build") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://build — enable mcp.tools.system"}
 		}
 		data = m.toolBuild()
 	case "stackyrd://fs", "stackyrd://fs/":
-		if !m.toolEnabled("stackyrd_filemanager") {
+		if !m.ToolEnabled("stackyrd_filemanager") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://fs — enable mcp.tools.filemanager"}
 		}
 		data = m.toolFileManager(map[string]any{"action": "list", "path": "."})
 	case "stackyrd://svc":
-		if !m.toolEnabled("stackyrd_service_call") {
+		if !m.ToolEnabled("stackyrd_service_call") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://svc — enable mcp.tools.service_call"}
 		}
 		data = m.toolServiceProxyList()
 	case "stackyrd://db":
-		if !m.toolEnabled("stackyrd_db") {
+		if !m.ToolEnabled("stackyrd_db") {
 			return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://db — enable mcp.tools.db"}
 		}
 		data, _ = m.toolDB(map[string]any{"action": "status"})
 	default:
 		if strings.HasPrefix(p.URI, "stackyrd://svc/") {
-			if !m.toolEnabled("stackyrd_service_call") {
+			if !m.ToolEnabled("stackyrd_service_call") {
 				return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://svc — enable mcp.tools.service_call"}
 			}
 			svcData, svcErr := m.toolServiceProxyResource(p.URI)
@@ -1196,7 +1196,7 @@ func (m *MCPServer) handleResourcesRead(params json.RawMessage) (any, *jsonRPCEr
 			}
 			data = svcData
 		} else if strings.HasPrefix(p.URI, "stackyrd://fs/") {
-			if !m.toolEnabled("stackyrd_filemanager") {
+			if !m.ToolEnabled("stackyrd_filemanager") {
 				return nil, &jsonRPCErr{Code: -32603, Message: "resource disabled: stackyrd://fs — enable mcp.tools.filemanager"}
 			}
 			rel := strings.TrimPrefix(p.URI, "stackyrd://fs/")
@@ -1273,10 +1273,10 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 			"required": []string{"action"},
 		}},
 	}
-	if eff.toolsSystem {
+	if eff.ToolsSystem {
 		defs = append(defs, system...)
 	}
-	if eff.toolsExec || eff.execEnabled {
+	if eff.ToolsExec || eff.ExecEnabled {
 		defs = append(defs, ToolDef{
 			Name: "stackyrd_exec", Description: "Execute a command and return stdout/stderr (requires mcp.tools.exec or mcp.exec_enabled, token auth, allowlist + timeout). Shell operators and high-risk commands are denied by default.", InputSchema: map[string]any{
 				"type": "object",
@@ -1292,7 +1292,7 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 			},
 		})
 	}
-	if eff.toolsFileManager || eff.fmEnabled {
+	if eff.ToolsFileManager || eff.FmEnabled {
 		defs = append(defs, ToolDef{
 			Name: "stackyrd_filemanager", Description: "Filesystem manager: list/read/write/mkdir/stat/delete/upload/download/thumbnail/rename within mcp.filemanager_root. Sensitive paths are denied.", InputSchema: map[string]any{
 				"type": "object",
@@ -1310,30 +1310,21 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 			},
 		})
 	}
-	if eff.toolsDB || eff.dbEnabled {
+	if eff.ToolsDB || eff.DbEnabled {
 		defs = append(defs, ToolDef{
 			Name: "stackyrd_db", Description: "Query connected databases (reads) and, when mcp.db_read_only=false, writes. Raw SQL is classified; mutating DDL/DML rejected for pg_query.", InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"action":      map[string]any{"type": "string", "enum": []string{"status", "pg_query", "pg_exec", "mongo_find", "mongo_collections", "mongo_write", "redis_get", "redis_scan", "redis_write"}, "description": "Operation"},
-					"connection":  map[string]any{"type": "string", "description": "Named pg/mongo connection (default: default connection)"},
+					"action":      map[string]any{"type": "string", "enum": []string{"status", "pg_query", "pg_exec"}, "description": "Operation"},
+					"connection":  map[string]any{"type": "string", "description": "Named pg connection (default: default connection)"},
 					"sql":         map[string]any{"type": "string", "description": "Raw SQL: single SELECT/WITH/EXPLAIN statement for pg_query"},
-					"collection":  map[string]any{"type": "string", "description": "Mongo collection name"},
-					"filter":      map[string]any{"type": "string", "description": "Mongo filter as JSON object (default {})"},
-					"document":    map[string]any{"type": "string", "description": "Mongo insert_one document as JSON object"},
-					"update":      map[string]any{"type": "string", "description": "Mongo update_one/update_many update doc as JSON object"},
-					"op":          map[string]any{"type": "string", "enum": []string{"insert_one", "update_one", "update_many", "delete_one", "delete_many", "set", "delete"}, "description": "Write op for mongo_write / redis_write"},
-					"key":         map[string]any{"type": "string", "description": "Redis key"},
-					"value":       map[string]any{"type": "string", "description": "Redis set value"},
-					"ttl_seconds": map[string]any{"type": "integer", "description": "Redis set TTL seconds (0 = persistent)"},
-					"pattern":     map[string]any{"type": "string", "description": "Redis scan pattern (default *)"},
-					"limit":       map[string]any{"type": "integer", "description": "Max rows/docs/keys (default 50, capped by mcp.db_max_rows)"},
+					"limit":       map[string]any{"type": "integer", "description": "Max rows (default 50, capped by mcp.db_max_rows)"},
 				},
 				"required": []string{"action"},
 			},
 		})
 	}
-	if eff.toolsServiceCall {
+	if eff.ToolsServiceCall {
 		defs = append(defs, ToolDef{
 			Name: "stackyrd_service_call", Description: "Call a registered running service via internal loopback. Requires mcp.tools.service_call; path/method allowlisted; credentials stripped.", InputSchema: map[string]any{
 				"type": "object",
@@ -1371,7 +1362,7 @@ func (m *MCPServer) handleToolsCall(params json.RawMessage) (map[string]any, *js
 			return toolResult(`{"error":"invalid tool call arguments"}`, true), nil
 		}
 	}
-	if cp.Name != "" && !m.toolEnabled(cp.Name) {
+	if cp.Name != "" && !m.ToolEnabled(cp.Name) {
 		return nil, &jsonRPCErr{Code: -32603, Message: "tool disabled: " + cp.Name + " — enable via mcp.tools.<name> in config.yaml"}
 	}
 	var text string
@@ -1497,20 +1488,20 @@ func marshalJSON(v any) string {
 // toolEnabled reports whether a tool is advertised/executable. Tier-A spec tools
 // are always enabled; privileged tools require their mcp.tools.* flag (or the
 // legacy master-toggle fallback where applicable).
-func (m *MCPServer) toolEnabled(tool string) bool {
+func (m *MCPServer) ToolEnabled(tool string) bool {
 	eff := m.resolveEffective()
 	switch tool {
 	case "stackyrd_exec":
-		return eff.toolsExec || eff.execEnabled
+		return eff.ToolsExec || eff.ExecEnabled
 	case "stackyrd_filemanager":
-		return eff.toolsFileManager || eff.fmEnabled
+		return eff.ToolsFileManager || eff.FmEnabled
 	case "stackyrd_db":
-		return eff.toolsDB || eff.dbEnabled
+		return eff.ToolsDB || eff.DbEnabled
 	case "stackyrd_service_call":
-		return eff.toolsServiceCall
+		return eff.ToolsServiceCall
 	case "stackyrd_system_control", "stackyrd_identity", "stackyrd_cluster", "stackyrd_memory",
 		"stackyrd_goroutines", "stackyrd_config", "stackyrd_cron", "stackyrd_cron_trigger", "stackyrd_build":
-		return eff.toolsSystem
+		return eff.ToolsSystem
 	default:
 		return true
 	}
@@ -1518,14 +1509,14 @@ func (m *MCPServer) toolEnabled(tool string) bool {
 
 var auditRedactKeys = map[string]bool{"command": true, "sql": true, "content": true, "body": true}
 
-const auditRedactLen = 120
+const AuditRedactLen = 120
 
 var configRedactKeys = map[string]bool{
 	"token": true, "secret": true, "password": true, "api_key": true,
 	"secret_access_key": true, "access_key_id": true, "uri": true,
 }
 
-func redactConfig(v any) any {
+func RedactConfig(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
@@ -1534,13 +1525,13 @@ func redactConfig(v any) any {
 				out[k] = "<redacted>"
 				continue
 			}
-			out[k] = redactConfig(val)
+			out[k] = RedactConfig(val)
 		}
 		return out
 	case []any:
 		out := make([]any, len(x))
 		for i, val := range x {
-			out[i] = redactConfig(val)
+			out[i] = RedactConfig(val)
 		}
 		return out
 	default:
@@ -1548,7 +1539,7 @@ func redactConfig(v any) any {
 	}
 }
 
-func redactArgs(args map[string]any) map[string]any {
+func RedactArgs(args map[string]any) map[string]any {
 	if args == nil {
 		return nil
 	}
@@ -1560,8 +1551,8 @@ func redactArgs(args map[string]any) map[string]any {
 				out[k] = v
 				continue
 			}
-			if len(s) > auditRedactLen {
-				out[k] = s[:auditRedactLen] + "...<redacted>"
+			if len(s) > AuditRedactLen {
+				out[k] = s[:AuditRedactLen] + "...<redacted>"
 			} else {
 				out[k] = s
 			}
@@ -1585,12 +1576,12 @@ func (m *MCPServer) auditLog(tool, action string, args map[string]any, err error
 	if err != nil {
 		keyvals = append(keyvals, "error", err.Error())
 	}
-	keyvals = append(keyvals, "args", redactArgs(args))
-	eventLevel := logLevelInfo
+	keyvals = append(keyvals, "args", RedactArgs(args))
+	eventLevel := LogLevelInfo
 	if err != nil {
-		eventLevel = logLevelError
+		eventLevel = LogLevelError
 	}
-	if !eff.shouldLog(eventLevel) {
+	if !eff.ShouldLog(eventLevel) {
 		return
 	}
 	if err != nil {
@@ -1600,25 +1591,25 @@ func (m *MCPServer) auditLog(tool, action string, args map[string]any, err error
 	}
 }
 
-func (m *MCPServer) shouldLog(level int) bool {
+func (m *MCPServer) ShouldLog(level int) bool {
 	eff := m.resolveEffective()
 	if eff == nil {
-		return level >= logLevelError
+		return level >= LogLevelError
 	}
-	return level >= eff.mcpLogLevel
+	return level >= eff.McpLogLevel
 }
 
-func parseMCPLogLevel(s string) int {
+func ParseMCPLogLevel(s string) int {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "verbose", "debug":
-		return logLevelDebug
+		return LogLevelDebug
 	case "info":
-		return logLevelInfo
+		return LogLevelInfo
 	case "warn", "warning":
-		return logLevelWarn
+		return LogLevelWarn
 	case "error":
-		return logLevelError
+		return LogLevelError
 	default:
-		return logLevelError
+		return LogLevelError
 	}
 }

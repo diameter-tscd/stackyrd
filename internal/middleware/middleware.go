@@ -17,15 +17,15 @@ import (
 
 type MiddlewareFactory func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error)
 
-type middlewareEntry struct {
-	factory MiddlewareFactory
-	order   int
+type MiddlewareEntry struct {
+	Factory MiddlewareFactory
+	Order   int
 }
 
 type MiddlewareRegistry struct {
 	mu      sync.RWMutex
-	entries map[string]middlewareEntry
-	enabled map[string]bool
+	Entries map[string]MiddlewareEntry
+	Enabled map[string]bool
 }
 
 var (
@@ -36,8 +36,8 @@ var (
 func GetGlobalMiddlewareRegistry() *MiddlewareRegistry {
 	registryOnce.Do(func() {
 		globalMiddlewareRegistry = &MiddlewareRegistry{
-			entries: make(map[string]middlewareEntry),
-			enabled: make(map[string]bool),
+			Entries: make(map[string]MiddlewareEntry),
+			Enabled: make(map[string]bool),
 		}
 	})
 	return globalMiddlewareRegistry
@@ -62,20 +62,20 @@ func (r *MiddlewareRegistry) Register(name string, factory MiddlewareFactory) {
 func (r *MiddlewareRegistry) RegisterWithOrder(name string, order int, factory MiddlewareFactory) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.entries[name] = middlewareEntry{factory: factory, order: order}
-	r.enabled[name] = true
+	r.Entries[name] = MiddlewareEntry{Factory: factory, Order: order}
+	r.Enabled[name] = true
 }
 
 func (r *MiddlewareRegistry) SetEnabled(name string, enabled bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.enabled[name] = enabled
+	r.Enabled[name] = enabled
 }
 
 func (r *MiddlewareRegistry) IsEnabled(name string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if enabled, exists := r.enabled[name]; exists {
+	if enabled, exists := r.Enabled[name]; exists {
 		return enabled
 	}
 	return true
@@ -84,8 +84,8 @@ func (r *MiddlewareRegistry) IsEnabled(name string) bool {
 func (r *MiddlewareRegistry) GetNames() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.entries))
-	for name := range r.entries {
+	names := make([]string, 0, len(r.Entries))
+	for name := range r.Entries {
 		names = append(names, name)
 	}
 	return names
@@ -99,8 +99,8 @@ func (r *MiddlewareRegistry) ApplyConfig(cfg *config.Config) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	for name := range r.entries {
-		r.enabled[name] = cfg.Middleware.IsEnabled(name)
+	for name := range r.Entries {
+		r.Enabled[name] = cfg.Middleware.IsEnabled(name)
 	}
 }
 
@@ -113,11 +113,11 @@ func (r *MiddlewareRegistry) AutoDiscoverMiddlewares(cfg *config.Config, logger 
 
 	var items []item
 	r.mu.RLock()
-	for name, entry := range r.entries {
+	for name, entry := range r.Entries {
 		// Read the enabled flag directly instead of calling IsEnabled (which
 		// re-acquires RLock and would self-deadlock once a writer is pending).
-		if r.enabled[name] {
-			items = append(items, item{name: name, order: entry.order, factory: entry.factory})
+		if r.Enabled[name] {
+			items = append(items, item{name: name, order: entry.Order, factory: entry.Factory})
 		} else {
 			logger.Debug("Middleware disabled via config", "middleware", name)
 		}

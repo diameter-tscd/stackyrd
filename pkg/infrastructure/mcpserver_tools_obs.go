@@ -128,7 +128,7 @@ func (m *MCPServer) toolHealth() string {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
 	im := eff.initManager
-	st := eff.startTime
+	st := eff.StartTime
 	eff.mu.RUnlock()
 	if im == nil {
 		return `{"status":"unknown","reason":"infra init manager not ready"}`
@@ -164,7 +164,7 @@ func (m *MCPServer) toolHealth() string {
 func (m *MCPServer) toolUptime() string {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	st := eff.startTime
+	st := eff.StartTime
 	eff.mu.RUnlock()
 	if st.IsZero() {
 		st = time.Now()
@@ -184,7 +184,7 @@ func (m *MCPServer) toolUptime() string {
 func (m *MCPServer) toolAppInfo() string {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	st := eff.startTime
+	st := eff.StartTime
 	name, ver, env, port := eff.appName, eff.appVersion, eff.appEnv, eff.serverPort
 	eff.mu.RUnlock()
 	if st.IsZero() {
@@ -287,7 +287,7 @@ func (m *MCPServer) toolDashboard() string {
 			eff.mu.RUnlock()
 			return cached, nil
 		}
-		st := eff.startTime
+		st := eff.StartTime
 		name, ver, env, port := eff.appName, eff.appVersion, eff.appEnv, eff.serverPort
 		eff.mu.RUnlock()
 		if st.IsZero() {
@@ -523,7 +523,7 @@ func (m *MCPServer) toolConfig() string {
 	}
 	var parsed any
 	if err := yaml.Unmarshal(data, &parsed); err == nil {
-		result := marshalJSON(map[string]any{"source": "afero:config.yaml", "raw": string(data), "parsed": redactConfig(parsed)})
+		result := marshalJSON(map[string]any{"source": "afero:config.yaml", "raw": string(data), "parsed": RedactConfig(parsed)})
 		eff.mu.Lock()
 		eff.configCache = result
 		eff.configExpiry = time.Now().Add(5 * time.Second)
@@ -645,7 +645,7 @@ func (m *MCPServer) toolBuild() string {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
 	bi := eff.buildInfo
-	st := eff.startTime
+	st := eff.StartTime
 	appName, appVer, appEnv, port := eff.appName, eff.appVersion, eff.appEnv, eff.serverPort
 	eff.mu.RUnlock()
 	if bi == nil {
@@ -775,9 +775,9 @@ func parseGoroutineDump(filter string, limit int) map[string]any {
 			current = g
 		} else if current != nil {
 			if strings.HasPrefix(line, "\t") {
-				stackLines = append(stackLines, redactPath(line))
+				stackLines = append(stackLines, RedactPath(line))
 			} else if line != "" && current.Function == "" {
-				current.Function = redactPath(strings.TrimSpace(line))
+				current.Function = RedactPath(strings.TrimSpace(line))
 			}
 		}
 	}
@@ -890,7 +890,7 @@ func (m *MCPServer) toolSystemControl(args map[string]any) (string, bool) {
 	}
 }
 
-func redactPath(s string) string {
+func RedactPath(s string) string {
 	home, _ := os.UserHomeDir()
 	if home != "" {
 		s = strings.ReplaceAll(s, home, "[redacted]")

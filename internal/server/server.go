@@ -19,6 +19,7 @@ import (
 	"stackyrd/pkg/registry"
 	"stackyrd/pkg/response"
 	"stackyrd/pkg/telemetry"
+	_ "stackyrd/pkg/websocket"
 
 	"github.com/labstack/echo/v4"
 	echomiddleware "github.com/labstack/echo/v4/middleware"
@@ -30,7 +31,7 @@ type Server struct {
 	cfgMu            sync.RWMutex
 	logger           *logger.Logger
 	dependencies     *registry.Dependencies
-	infraInitManager *infrastructure.InfraInitManager
+	InfraInitManager *infrastructure.InfraInitManager
 	tracingShutdown  func(context.Context) error
 }
 
@@ -73,6 +74,12 @@ func (s *Server) getConfig() *config.Config {
 	return s.config
 }
 
+// Echo returns the underlying Echo instance (useful for tests).
+func (s *Server) Echo() *echo.Echo { return s.e }
+
+// Logger returns the server logger (useful for tests).
+func (s *Server) Logger() *logger.Logger { return s.logger }
+
 // SetConfig swaps the live config (used by the viper hot-reload watcher).
 func (s *Server) SetConfig(cfg *config.Config) {
 	if cfg == nil {
@@ -98,10 +105,10 @@ func (s *Server) Start() error {
 		s.logger.Warn("Config hot-reload unavailable", "error", err)
 	}
 
-	s.infraInitManager = infrastructure.NewInfraInitManager(s.logger)
+	s.InfraInitManager = infrastructure.NewInfraInitManager(s.logger)
 	s.logger.Info("Starting async infrastructure initialization...")
-	componentRegistry := s.infraInitManager.StartAsyncInitialization(cfg, s.logger)
-	infrastructure.SetInitManager(s.infraInitManager)
+	componentRegistry := s.InfraInitManager.StartAsyncInitialization(cfg, s.logger)
+	infrastructure.SetInitManager(s.InfraInitManager)
 
 	s.dependencies = registry.NewDependencies()
 
@@ -148,7 +155,7 @@ func (s *Server) Start() error {
 
 	s.logger.Info("Booting Services...")
 	serviceRegistry := registry.NewServiceRegistry(s.logger)
-	s.registerHealthEndpoints()
+	s.RegisterHealthEndpoints()
 
 	services := registry.AutoDiscoverServices(cfg, s.logger, s.dependencies)
 	for _, service := range services {
@@ -187,6 +194,10 @@ func (s *Server) Start() error {
 		middleware.RegisterSwaggerRoutes(s.e, middleware.SwaggerConfig{
 			Enabled:  cfg.Swagger.Enabled,
 			BasePath: cfg.Swagger.BasePath,
+			BasicAuth: config.SwaggerBasicAuth{
+				Username: cfg.Swagger.BasicAuth.Username,
+				Password: cfg.Swagger.BasicAuth.Password,
+			},
 		})
 		s.logger.Info("Swagger UI available at " + cfg.Swagger.BasePath + "/index.html")
 	}
@@ -198,7 +209,7 @@ func (s *Server) Start() error {
 	return s.e.Start(":" + port)
 }
 
-func (s *Server) registerHealthEndpoints() {
+func (s *Server) RegisterHealthEndpoints() {
 	// Liveness: the process is up. Never depends on infrastructure.
 	s.e.GET("/livez", func(c echo.Context) error {
 		return response.Success(c, map[string]any{"status": "ok"})
@@ -206,12 +217,12 @@ func (s *Server) registerHealthEndpoints() {
 
 	// Readiness: only 200 once async infrastructure initialization finished.
 	s.e.GET("/readyz", func(c echo.Context) error {
-		if !s.infraInitManager.IsReady() {
+		if !s.InfraInitManager.IsReady() {
 			return response.Error(c, http.StatusServiceUnavailable, "NOT_READY",
 				"infrastructure is still initializing",
 				map[string]any{
 					"status":                  "initializing",
-					"initialization_progress": s.infraInitManager.GetInitializationProgress(),
+					"initialization_progress": s.InfraInitManager.GetInitializationProgress(),
 				})
 		}
 		return response.Success(c, map[string]any{"status": "ready"})
@@ -220,7 +231,7 @@ func (s *Server) registerHealthEndpoints() {
 	// Informational health endpoint. It always returns 200 and reports progress
 	// in the body; use /readyz for traffic gating and /livez for liveness.
 	s.e.GET("/health", func(c echo.Context) error {
-		ready := s.infraInitManager.IsReady()
+		ready := s.InfraInitManager.IsReady()
 		status := "ok"
 		if !ready {
 			status = "initializing"
@@ -228,8 +239,8 @@ func (s *Server) registerHealthEndpoints() {
 		return response.Success(c, map[string]any{
 			"status":                  status,
 			"server_ready":            ready,
-			"infrastructure":          s.infraInitManager.GetStatus(),
-			"initialization_progress": s.infraInitManager.GetInitializationProgress(),
+			"infrastructure":          s.InfraInitManager.GetStatus(),
+			"initialization_progress": s.InfraInitManager.GetInitializationProgress(),
 		})
 	})
 

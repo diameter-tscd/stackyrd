@@ -54,14 +54,10 @@ func setupViperDefaults() {
 	viper.SetDefault("server.services_endpoint", "/api/v1")
 	viper.SetDefault("auth.type", "none")
 
-	viper.SetDefault("redis.enabled", false)
-	viper.SetDefault("kafka.enabled", false)
-	viper.SetDefault("postgres.enabled", false)
-	viper.SetDefault("mongo.enabled", false)
 	viper.SetDefault("swagger.enabled", false)
-	viper.SetDefault("log.max_age_hours", 168)
-	viper.SetDefault("log.max_size_mb", 100)
 	viper.SetDefault("swagger.base_path", "/swagger")
+	viper.SetDefault("swagger.basic_auth.username", "")
+	viper.SetDefault("swagger.basic_auth.password", "")
 	viper.SetDefault("metrics.enabled", false)
 	viper.SetDefault("metrics.path", "/metrics")
 	viper.SetDefault("tracing.enabled", false)
@@ -70,10 +66,6 @@ func setupViperDefaults() {
 	viper.SetDefault("tracing.sample_ratio", 1.0)
 	viper.SetDefault("tracing.service_name", "")
 	viper.SetDefault("tracing.logs_enabled", true)
-	viper.SetDefault("webhook.enabled", false)
-	viper.SetDefault("webhook.timeout_seconds", 30)
-	viper.SetDefault("webhook.max_retries", 3)
-	viper.SetDefault("webhook.endpoint", "/api/v1/webhook")
 	viper.SetDefault("mcp.enabled", false)
 	viper.SetDefault("mcp.endpoint", "/mcp")
 	viper.SetDefault("mcp.token", "")
@@ -113,6 +105,25 @@ func setupViperDefaults() {
 	viper.SetDefault("mcp.audit_log_path", "logs/mcp_audit.log")
 	viper.SetDefault("mcp.log_level", "error")
 	viper.SetDefault("audit.skip_paths", []string{"/health", "/health/dependencies"})
+	viper.SetDefault("websocket.enabled", false)
+	viper.SetDefault("websocket.path", "/api/v1/ws")
+	viper.SetDefault("websocket.secure_only", true)
+	viper.SetDefault("websocket.allow_legacy", false)
+	viper.SetDefault("websocket.require_signature", true)
+	viper.SetDefault("websocket.read_buffer_size", 65536)
+	viper.SetDefault("websocket.write_buffer_size", 65536)
+	viper.SetDefault("websocket.max_message_size", 1048576)
+	viper.SetDefault("websocket.ping_interval", "30s")
+	viper.SetDefault("websocket.pong_wait", "60s")
+	viper.SetDefault("websocket.write_wait", "10s")
+	viper.SetDefault("websocket.nonce_ttl", "5m")
+	viper.SetDefault("websocket.crypto_provider", "ed25519")
+	viper.SetDefault("websocket.identity_registry_file", "certs/agents.json")
+	viper.SetDefault("websocket.enrollment_enabled", true)
+	viper.SetDefault("websocket.mtls.enabled", false)
+	viper.SetDefault("websocket.proxy.enabled", false)
+	viper.SetDefault("websocket.proxy.cert_header", "X-SSL-Client-Cert")
+	viper.SetDefault("websocket.proxy.identity_header", "X-SSL-Client-Subject")
 }
 
 type Config struct {
@@ -122,20 +133,14 @@ type Config struct {
 	Middleware MiddlewareConfig `mapstructure:"middleware"`
 	Auth       AuthConfig       `mapstructure:"auth"`
 	Swagger    SwaggerConfig    `mapstructure:"swagger"`
-	Redis      RedisConfig      `mapstructure:"redis"`
-	Kafka      KafkaConfig      `mapstructure:"kafka"`
-	Postgres   PostgresConfig   `mapstructure:"postgres"`
-	Mongo      MongoConfig      `mapstructure:"mongo"`
-	Webhook    WebhookConfig    `mapstructure:"webhook"`
 	MCP        MCPConfig        `mapstructure:"mcp"`
 	Metrics    MetricsConfig    `mapstructure:"metrics"`
-	Grafana    GrafanaConfig    `mapstructure:"grafana"`
 	Cron       CronConfig       `mapstructure:"cron"`
-	MinIO      MinIOConfig      `mapstructure:"minio"`
 	Encryption EncryptionConfig `mapstructure:"encryption"`
 	Tracing    TracingConfig    `mapstructure:"tracing"`
 	Log        LogConfig        `mapstructure:"log"`
 	Audit      AuditConfig      `mapstructure:"audit"`
+	Websocket  WebsocketConfig  `mapstructure:"websocket"`
 }
 
 type TracingConfig struct {
@@ -162,6 +167,43 @@ type AuditConfig struct {
 	SkipPaths []string `mapstructure:"skip_paths"`
 }
 
+// WebsocketConfig holds secure WebSocket server-agent communication settings.
+type WebsocketConfig struct {
+	Enabled           bool           `mapstructure:"enabled"`
+	Path              string         `mapstructure:"path"`
+	SecureOnly        bool           `mapstructure:"secure_only"`
+	AllowLegacy       bool           `mapstructure:"allow_legacy"`
+	RequireSignature  bool           `mapstructure:"require_signature"`
+	ReadBufferSize    int            `mapstructure:"read_buffer_size"`
+	WriteBufferSize   int            `mapstructure:"write_buffer_size"`
+	MaxMessageSize    int64          `mapstructure:"max_message_size"`
+	PingInterval      string         `mapstructure:"ping_interval"`
+	PongWait          string         `mapstructure:"pong_wait"`
+	WriteWait         string         `mapstructure:"write_wait"`
+	NonceTTL          string         `mapstructure:"nonce_ttl"`
+	CryptoProvider    string         `mapstructure:"crypto_provider"`
+	IdentityRegistry  string         `mapstructure:"identity_registry_file"`
+	EnrollmentEnabled bool           `mapstructure:"enrollment_enabled"`
+	MTLS              WebsocketMTLS  `mapstructure:"mtls"`
+	Proxy             WebsocketProxy `mapstructure:"proxy"`
+}
+
+// WebsocketMTLS configures mutual TLS for WebSocket connections.
+type WebsocketMTLS struct {
+	Enabled      bool   `mapstructure:"enabled" json:"-"`
+	CAFile       string `mapstructure:"ca_file" json:"-"`
+	CertFile     string `mapstructure:"cert_file" json:"-"`
+	KeyFile      string `mapstructure:"key_file" json:"-"`
+	ClientCAFile string `mapstructure:"client_ca_file" json:"-"`
+}
+
+// WebsocketProxy configures reverse-proxy forwarded identity headers.
+type WebsocketProxy struct {
+	Enabled        bool   `mapstructure:"enabled"`
+	CertHeader     string `mapstructure:"cert_header"`
+	IdentityHeader string `mapstructure:"identity_header"`
+}
+
 // MiddlewareConfig is a dynamic map of middleware names to their enabled status.
 type MiddlewareConfig map[string]bool
 
@@ -171,16 +213,6 @@ func (m MiddlewareConfig) IsEnabled(middlewareName string) bool {
 		return enabled
 	}
 	return true // Default to enabled if not specified
-}
-
-type WebhookConfig struct {
-	Enabled    bool              `mapstructure:"enabled"`
-	URL        string            `mapstructure:"url"`
-	Secret     string            `mapstructure:"secret" json:"-"`
-	Timeout    int               `mapstructure:"timeout_seconds"`
-	MaxRetries int               `mapstructure:"max_retries"`
-	Headers    map[string]string `mapstructure:"headers"`
-	Endpoint   string            `mapstructure:"endpoint"`
 }
 
 type MCPConfig struct {
@@ -222,20 +254,11 @@ type MCPConfig struct {
 
 // MCPTools gates privileged MCP tool surfaces behind explicit opt-in flags.
 type MCPTools struct {
-	Exec          bool `mapstructure:"exec"`
-	FileManager   bool `mapstructure:"filemanager"`
-	DB            bool `mapstructure:"db"`
-	ServiceCall   bool `mapstructure:"service_call"`
-	System        bool `mapstructure:"system"`
-}
-
-type MinIOConfig struct {
-	Enabled         bool   `mapstructure:"enabled"`
-	Endpoint        string `mapstructure:"endpoint"`
-	AccessKeyID     string `mapstructure:"access_key_id" json:"-"`
-	SecretAccessKey string `mapstructure:"secret_access_key" json:"-"`
-	UseSSL          bool   `mapstructure:"use_ssl"`
-	BucketName      string `mapstructure:"bucket_name"`
+	Exec        bool `mapstructure:"exec"`
+	FileManager bool `mapstructure:"filemanager"`
+	DB          bool `mapstructure:"db"`
+	ServiceCall bool `mapstructure:"service_call"`
+	System      bool `mapstructure:"system"`
 }
 
 type ExternalConfig struct {
@@ -261,8 +284,14 @@ type EncryptionConfig struct {
 }
 
 type SwaggerConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	BasePath string `mapstructure:"base_path"`
+	Enabled   bool             `mapstructure:"enabled"`
+	BasePath  string           `mapstructure:"base_path"`
+	BasicAuth SwaggerBasicAuth `mapstructure:"basic_auth"`
+}
+
+type SwaggerBasicAuth struct {
+	Username string `mapstructure:"username" json:"-"`
+	Password string `mapstructure:"password" json:"-"`
 }
 
 type TUIConfig struct {
@@ -304,62 +333,9 @@ type AuthConfig struct {
 	Secret string `mapstructure:"secret" json:"-"`
 }
 
-type RedisConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	Address  string `mapstructure:"address"`
-	Password string `mapstructure:"password" json:"-"`
-	DB       int    `mapstructure:"db"`
-}
-
-type KafkaConfig struct {
-	Enabled bool     `mapstructure:"enabled"`
-	Brokers []string `mapstructure:"brokers"`
-	Topic   string   `mapstructure:"topic"`
-	GroupID string   `mapstructure:"group_id"`
-}
-
-type PostgresConnectionConfig struct {
-	Name            string `mapstructure:"name"`
-	Enabled         bool   `mapstructure:"enabled"`
-	Host            string `mapstructure:"host"`
-	Port            int    `mapstructure:"port"`
-	User            string `mapstructure:"user"`
-	Password        string `mapstructure:"password" json:"-"`
-	DBName          string `mapstructure:"dbname"`
-	SSLMode         string `mapstructure:"sslmode"`
-	MaxOpenConns    int    `mapstructure:"max_open_conns"`
-	MaxIdleConns    int    `mapstructure:"max_idle_conns"`
-	ConnMaxLifetime string `mapstructure:"conn_max_lifetime"`
-}
-
-type PostgresConfig struct {
-	Enabled     bool                       `mapstructure:"enabled"`
-	Connections []PostgresConnectionConfig `mapstructure:"connections"`
-}
-
-type MongoConnectionConfig struct {
-	Name     string `mapstructure:"name"`
-	Enabled  bool   `mapstructure:"enabled"`
-	URI      string `mapstructure:"uri"`
-	Database string `mapstructure:"database"`
-}
-
-type MongoConfig struct {
-	Enabled     bool                    `mapstructure:"enabled"`
-	Connections []MongoConnectionConfig `mapstructure:"connections"`
-}
-
 type MetricsConfig struct {
 	Enabled bool   `mapstructure:"enabled"`
 	Path    string `mapstructure:"path"`
-}
-
-type GrafanaConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	URL      string `mapstructure:"url"`
-	APIKey   string `mapstructure:"api_key" json:"-"`
-	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password" json:"-"`
 }
 
 // LoadConfig loads configuration from local file or URL

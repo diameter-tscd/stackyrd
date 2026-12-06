@@ -55,7 +55,6 @@ pkg/
   resilience/      # Circuit breaker, retry, timeout
   testing/         # Test helpers/mocks
   utils/           # System, HTTP, IO, date, numeric, strings, image, broadcast
-  webhook/         # Webhook handler
   websocket/       # WebSocket handler
 scripts/           # Standalone CLI module (build/service/pkg/swagger/docker), independent go.mod
 tests/             # Integration tests (mirrors src layout)

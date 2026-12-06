@@ -17,10 +17,10 @@ import (
 	"stackyrd/pkg/utils"
 )
 
-func (m *MCPServer) fmResolve(rel string) (string, error) {
+func (m *MCPServer) FmResolve(rel string) (string, error) {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	root := eff.fmRoot
+	root := eff.FmRoot
 	deny := eff.fileManagerDeny
 	eff.mu.RUnlock()
 	if root == "" {
@@ -33,7 +33,7 @@ func (m *MCPServer) fmResolve(rel string) (string, error) {
 	if filepath.IsAbs(rel) {
 		rel = strings.TrimPrefix(rel, "/")
 	}
-	if fmPathDenied(rel, root, deny) {
+	if FmPathDenied(rel, root, deny) {
 		return "", fmt.Errorf("path denied by filemanager policy: %s", rel)
 	}
 	joined := filepath.Join(root, rel)
@@ -44,7 +44,7 @@ func (m *MCPServer) fmResolve(rel string) (string, error) {
 	if absJoined != root && !strings.HasPrefix(absJoined, root+string(os.PathSeparator)) {
 		return "", fmt.Errorf("path escapes filemanager root: %s", rel)
 	}
-	if fmPathDenied(absJoined, absJoined, deny) {
+	if FmPathDenied(absJoined, absJoined, deny) {
 		return "", fmt.Errorf("path denied by filemanager policy: %s", rel)
 	}
 	// Canonicalize symlinks and re-check root prefix (symlink escape).
@@ -58,7 +58,7 @@ func (m *MCPServer) fmResolve(rel string) (string, error) {
 	return absJoined, nil
 }
 
-func fmPathDenied(rel, abs string, deny []string) bool {
+func FmPathDenied(rel, abs string, deny []string) bool {
 	relSlash := filepath.ToSlash(filepath.Clean(rel))
 	base := filepath.Base(relSlash)
 	absSlash := filepath.ToSlash(abs)
@@ -96,7 +96,7 @@ func fmPathDenied(rel, abs string, deny []string) bool {
 func (m *MCPServer) toolFileManagerResult(args map[string]any) (string, bool) {
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	enabled := eff.fmEnabled
+	enabled := eff.FmEnabled
 	eff.mu.RUnlock()
 	if !enabled {
 		return `{"error":"filemanager disabled — set mcp.filemanager_enabled=true"}`, true
@@ -206,7 +206,7 @@ func (m *MCPServer) toolFileManager(args map[string]any) string {
 }
 
 func (m *MCPServer) fmList(rel string) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -249,12 +249,12 @@ func (m *MCPServer) fmList(rel string) string {
 		}
 		out = append(out, item)
 	}
-	root, _ := m.fmResolve(".")
+	root, _ := m.FmResolve(".")
 	return marshalJSON(map[string]any{"path": rel, "abs": abs, "root": root, "count": len(out), "entries": out})
 }
 
 func (m *MCPServer) fmRead(rel, enc string) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -282,7 +282,7 @@ func (m *MCPServer) fmRead(rel, enc string) string {
 }
 
 func (m *MCPServer) fmWrite(rel, content, enc string, mkdirParents bool, maxUpload int64) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -327,7 +327,7 @@ func (m *MCPServer) fmWrite(rel, content, enc string, mkdirParents bool, maxUplo
 }
 
 func (m *MCPServer) fmMkdir(rel string, parents bool) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -344,7 +344,7 @@ func (m *MCPServer) fmMkdir(rel string, parents bool) string {
 }
 
 func (m *MCPServer) fmStat(rel string) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -384,7 +384,7 @@ func (m *MCPServer) fmStat(rel string) string {
 }
 
 func (m *MCPServer) fmDelete(rel string, recursive bool) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -394,7 +394,7 @@ func (m *MCPServer) fmDelete(rel string, recursive bool) string {
 	}
 	eff := m.resolveEffective()
 	eff.mu.RLock()
-	root := eff.fmRoot
+	root := eff.FmRoot
 	eff.mu.RUnlock()
 	if abs == root {
 		return marshalJSON(map[string]any{"error": "refusing to delete filemanager root", "path": rel})
@@ -439,7 +439,7 @@ func (m *MCPServer) fmUpload(rel, b64 string, maxUpload int64) string {
 	if int64(len(data)) > maxUpload {
 		return marshalJSON(map[string]any{"error": fmt.Sprintf("decoded size %d exceeds hard cap %d", len(data), maxUpload), "path": rel})
 	}
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -457,7 +457,7 @@ func (m *MCPServer) fmUpload(rel, b64 string, maxUpload int64) string {
 }
 
 func (m *MCPServer) fmDownload(rel string, maxUpload int64) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -479,7 +479,7 @@ func (m *MCPServer) fmDownload(rel string, maxUpload int64) string {
 }
 
 func (m *MCPServer) fmThumbnail(rel string, maxBytes int64, size int) string {
-	abs, err := m.fmResolve(rel)
+	abs, err := m.FmResolve(rel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": rel})
 	}
@@ -539,11 +539,11 @@ func (m *MCPServer) fmThumbnail(rel string, maxBytes int64, size int) string {
 }
 
 func (m *MCPServer) fmRename(srcRel, dstRel string) string {
-	srcAbs, err := m.fmResolve(srcRel)
+	srcAbs, err := m.FmResolve(srcRel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": srcRel})
 	}
-	dstAbs, err := m.fmResolve(dstRel)
+	dstAbs, err := m.FmResolve(dstRel)
 	if err != nil {
 		return marshalJSON(map[string]any{"error": err.Error(), "path": dstRel})
 	}

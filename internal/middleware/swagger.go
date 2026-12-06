@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"strings"
+
 	"stackyrd/config"
 	"stackyrd/pkg/logger"
+	"stackyrd/pkg/response"
 
 	echoSwagger "github.com/swaggo/echo-swagger"
 
@@ -17,13 +20,37 @@ func init() {
 }
 
 type SwaggerConfig struct {
-	Enabled  bool
-	BasePath string
+	Enabled   bool
+	BasePath  string
+	BasicAuth config.SwaggerBasicAuth
 }
 
 var defaultSwaggerConfig = SwaggerConfig{
-	Enabled:  true,
-	BasePath: "/swagger",
+	Enabled:   true,
+	BasePath:  "/swagger",
+	BasicAuth: config.SwaggerBasicAuth{},
+}
+
+// basicAuth wraps a handler so it only proceeds when the Authorization header
+// carries valid HTTP Basic credentials. An empty username disables auth.
+func basicAuth(next echo.HandlerFunc, username, password string) echo.HandlerFunc {
+	if username == "" {
+		return next
+	}
+	return func(c echo.Context) error {
+		auth := c.Request().Header.Get("Authorization")
+		if auth == "" {
+			return response.Unauthorized(c, "Invalid or missing swagger credentials")
+		}
+		if !strings.HasPrefix(auth, "Basic ") {
+			return response.Unauthorized(c, "Invalid or missing swagger credentials")
+		}
+		provided := auth[6:]
+		if provided != username+":"+password {
+			return response.Unauthorized(c, "Invalid or missing swagger credentials")
+		}
+		return next(c)
+	}
 }
 
 func Swagger() echo.HandlerFunc {
@@ -37,7 +64,11 @@ func SwaggerWithConfig(config SwaggerConfig) echo.HandlerFunc {
 		}
 	}
 
-	return echoSwagger.WrapHandler
+	handler := echoSwagger.WrapHandler
+	if config.BasicAuth.Username != "" {
+		handler = basicAuth(handler, config.BasicAuth.Username, config.BasicAuth.Password)
+	}
+	return handler
 }
 
 func RegisterSwaggerRoutes(e *echo.Echo, config SwaggerConfig) {
@@ -45,7 +76,8 @@ func RegisterSwaggerRoutes(e *echo.Echo, config SwaggerConfig) {
 		return
 	}
 
-	e.GET(config.BasePath+"/*", SwaggerWithConfig(config))
+	handler := SwaggerWithConfig(config)
+	e.GET(config.BasePath+"/*", handler)
 	e.GET(config.BasePath, func(c echo.Context) error {
 		return c.Redirect(301, config.BasePath+"/index.html")
 	})

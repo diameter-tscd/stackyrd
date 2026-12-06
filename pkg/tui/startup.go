@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ type StartupModel struct {
 	progress  progress.Model
 	services  []ServiceStatus
 	current   int
-	done      bool
+	isDone    bool
 	config    StartupConfig
 	startTime time.Time
 	width     int
@@ -45,56 +46,56 @@ var (
 	// Title styles
 	titleStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#8daea5")).
-			MarginBottom(1)
+			Foreground(lipgloss.Color(TC("primary"))).
+			MarginBottom(2)
 
 	subtitleStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#8BE9FD")).
+			Foreground(lipgloss.Color(TC("secondary"))).
 			Italic(true)
 
 	// Banner style with gradient effect
 	bannerStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#BD93F9")).
+			Foreground(lipgloss.Color(TC("primary"))).
 			Bold(true).
-			MarginBottom(1)
+			MarginBottom(2)
 
 	// Box styles
 	boxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("#6272A4")).
-			Padding(1, 2).
+			BorderForeground(lipgloss.Color(TC("dim"))).
+			Padding(1, 3).
 			MarginTop(1)
 
 	// Service status styles
 	pendingStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6272A4"))
+			Foreground(lipgloss.Color(TC("dim")))
 
 	loadingStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#F1FA8C"))
+			Foreground(lipgloss.Color(TC("warning")))
 
 	successStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#50FA7B"))
+			Foreground(lipgloss.Color(TC("success")))
 
 	errorStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FF5555"))
+			Foreground(lipgloss.Color(TC("error")))
 
 	skippedStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6272A4")).
+			Foreground(lipgloss.Color(TC("dim"))).
 			Italic(true)
 
 	// Info styles
 	labelStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#8BE9FD")).
+			Foreground(lipgloss.Color(TC("secondary"))).
 			Bold(true)
 
 	// Footer style
 	footerStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6272A4")).
+			Foreground(lipgloss.Color(TC("dim"))).
 			MarginTop(1)
 
 	// Highlight style
 	highlightStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FFB86C")).
+			Foreground(lipgloss.Color(TC("primary"))).
 			Bold(true)
 )
 
@@ -119,10 +120,10 @@ type doneMsg struct{}
 func NewStartupModel(cfg StartupConfig, services []ServiceStatus) StartupModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF79C6"))
+	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color(TC("secondary")))
 
 	p := progress.New(
-		progress.WithDefaultGradient(),
+		progress.WithGradient(TC("success"), TC("warning")),
 		progress.WithWidth(40),
 		progress.WithoutPercentage(),
 	)
@@ -130,7 +131,7 @@ func NewStartupModel(cfg StartupConfig, services []ServiceStatus) StartupModel {
 	return StartupModel{
 		spinner:   s,
 		progress:  p,
-		services:  services,
+		services:  slices.Clone(services), // copy so Update never mutates the caller's slice
 		config:    cfg,
 		startTime: time.Now(),
 		width:     80,
@@ -160,7 +161,7 @@ func (m StartupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
-		m.progress.Width = min(msg.Width-20, 60)
+		m.progress.Width = max(0, min(msg.Width-20, 60))
 
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -180,10 +181,13 @@ func (m StartupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.services[m.current].Status = "success"
 				m.services[m.current].Message = "Ready"
 				m.current++
+			case "success", "error", "skipped":
+				// Already terminal — never block the boot loop on it.
+				m.current++
 			}
 			return m, tea.Batch(m.spinner.Tick, tickCmd())
-		} else if !m.done {
-			m.done = true
+		} else if !m.isDone {
+			m.isDone = true
 			// Brief delay before exiting
 			return m, tea.Tick(time.Millisecond*500, func(t time.Time) tea.Msg {
 				return doneMsg{}
@@ -227,7 +231,10 @@ func (m StartupModel) View() string {
 			completed++
 		}
 	}
-	progressPercent := float64(completed) / float64(len(m.services))
+	progressPercent := 0.0
+	if len(m.services) > 0 {
+		progressPercent = float64(completed) / float64(len(m.services))
+	}
 	b.WriteString(m.progress.ViewAs(progressPercent))
 	b.WriteString(fmt.Sprintf(" %d/%d\n\n", completed, len(m.services)))
 
@@ -237,7 +244,7 @@ func (m StartupModel) View() string {
 	b.WriteString("\n")
 
 	// Server info when done
-	if m.done {
+	if m.isDone {
 		elapsed := time.Since(m.startTime).Round(time.Millisecond)
 		serverInfo := fmt.Sprintf("\n%s Server running at %s:%s\n",
 			iconServer,
@@ -254,8 +261,8 @@ func (m StartupModel) View() string {
 	footer := "Press 'q' to continue..."
 	b.WriteString(footerStyle.Render(footer))
 
-	// Wrap entire content with padding
-	containerStyle := lipgloss.NewStyle().Padding(2)
+	// Wrap entire content
+	containerStyle := lipgloss.NewStyle().Padding(4, 4, 2, 4)
 	return containerStyle.Render(b.String())
 }
 
@@ -264,7 +271,7 @@ func (m StartupModel) renderServices() string {
 
 	header := labelStyle.Render("◆ Services Initialization")
 	lines = append(lines, header)
-	lines = append(lines, strings.Repeat("─", 40))
+	lines = append(lines, DividerLine().Render(strings.Repeat("─", 50)))
 
 	for i, s := range m.services {
 		var icon, status string
@@ -301,7 +308,7 @@ func (m StartupModel) renderServices() string {
 
 		line := fmt.Sprintf("  %s %s %s %s",
 			icon,
-			lipgloss.NewStyle().Width(20).Render(name),
+			lipgloss.NewStyle().Width(25).Render(name),
 			iconArrow,
 			style.Render(status),
 		)

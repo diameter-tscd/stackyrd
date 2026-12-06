@@ -4,6 +4,7 @@ import (
 	"context"
 	"stackyrd/config"
 	"stackyrd/pkg/logger"
+	"stackyrd/pkg/utils"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,7 +28,16 @@ type InfraInitManager struct {
 	doneChan chan struct{}
 	wg       sync.WaitGroup
 	ready    atomic.Bool
+	started  sync.Once
+
+	// cacheMu guards GetStatus TTL-snapshot. updateStatus invalidates it.
+	cacheMu      sync.Mutex
+	cacheExpiry  time.Time
+	cachedStatus map[string]*InfraInitStatus
 }
+
+// statusCacheTTL controls how stale a GetStatus snapshot may be.
+const statusCacheTTL = 500 * time.Millisecond
 
 // NewInfraInitManager creates a new infrastructure initialization manager
 func NewInfraInitManager(logger *logger.Logger) *InfraInitManager {
@@ -40,12 +50,17 @@ func NewInfraInitManager(logger *logger.Logger) *InfraInitManager {
 
 // StartAsyncInitialization begins asynchronous initialization of all infrastructure components
 func (im *InfraInitManager) StartAsyncInitialization(cfg *config.Config, logger *logger.Logger) *ComponentRegistry {
+	im.started.Do(func() {
+		im.startAsyncInitialization(cfg, logger)
+	})
+	return GetGlobalRegistry()
+}
+
+func (im *InfraInitManager) startAsyncInitialization(cfg *config.Config, logger *logger.Logger) {
 	registry := GetGlobalRegistry()
 
-	// Initialize all registered components
-	if err := registry.Initialize(cfg, logger); err != nil {
-		logger.Error("Failed to initialize infrastructure components", err)
-	}
+	// Initialize all registered components (registry.Initialize logs per-component failures)
+	_ = registry.Initialize(cfg, logger)
 
 	// Start async health checks and monitoring (non-blocking)
 	components := registry.GetAll()
@@ -55,35 +70,34 @@ func (im *InfraInitManager) StartAsyncInitialization(cfg *config.Config, logger 
 		component := component
 		go func(compName string, comp InfrastructureComponent) {
 			defer im.wg.Done()
-			startTime := time.Now()
-			// Update status to initialized
-			im.updateStatus(compName, &InfraInitStatus{
-				Name:        compName,
-				Initialized: true,
-				StartTime:   startTime,
-				Duration:    time.Since(startTime),
-				Progress:    1.0,
-			})
+			utils.GoSafe(im.logger, func() {
+				startTime := time.Now()
+				// Update status to initialized
+				im.updateStatus(compName, &InfraInitStatus{
+					Name:        compName,
+					Initialized: true,
+					StartTime:   startTime,
+					Duration:    time.Since(startTime),
+					Progress:    1.0,
+				})
 
-			// Perform health check with timeout
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-
-			done := make(chan map[string]interface{}, 1)
-			go func() {
-				done <- comp.GetStatus()
-			}()
-
-			select {
-			case status := <-done:
-				if connected, ok := status["connected"].(bool); ok && connected {
-					logger.Debug(compName + " health check passed")
-				} else {
-					logger.Warn(compName + " health check failed or not applicable")
+				// Perform health check with timeout so a hung component can
+				// never wedge WaitForInitialization.
+				statusCh := make(chan map[string]any, 1)
+				go func() {
+					statusCh <- comp.GetStatus()
+				}()
+				select {
+				case status := <-statusCh:
+					if connected, ok := status["connected"].(bool); ok && connected {
+						logger.Debug("Health check passed", "component", compName)
+					} else {
+						logger.Warn("Health check failed or not applicable", "component", compName)
+					}
+				case <-time.After(10 * time.Second):
+					logger.Warn("Health check timed out", "component", compName)
 				}
-			case <-ctx.Done():
-				logger.Warn(compName + " health check timed out")
-			}
+			})
 		}(name, component)
 	}
 
@@ -93,38 +107,64 @@ func (im *InfraInitManager) StartAsyncInitialization(cfg *config.Config, logger 
 		im.ready.Store(true)
 		close(im.doneChan)
 	}()
-
-	return registry
 }
 
 // updateStatus updates the initialization status of a component
 func (im *InfraInitManager) updateStatus(name string, status *InfraInitStatus) {
 	im.mu.Lock()
-	defer im.mu.Unlock()
 	im.status[name] = status
+	im.mu.Unlock()
+	im.invalidateStatusCache()
 }
 
-// updateStatusProgress updates only the progress of a component
+func (im *InfraInitManager) invalidateStatusCache() {
+	im.cacheMu.Lock()
+	im.cacheExpiry = time.Time{}
+	im.cacheMu.Unlock()
+}
+
+// updateStatusProgress updates only the progress of a component.
+// It replaces the status pointer (never mutates in place) so cached
+// snapshots shared by reference stay race-free.
 func (im *InfraInitManager) updateStatusProgress(name string, progress float64) {
 	im.mu.Lock()
-	defer im.mu.Unlock()
 	if status, exists := im.status[name]; exists {
-		status.Progress = progress
+		updated := *status
+		updated.Progress = progress
+		im.status[name] = &updated
 	}
+	im.mu.Unlock()
+	im.invalidateStatusCache()
 }
 
-// GetStatus returns the current initialization status of all components
+// GetStatus returns the current initialization status of all components.
+// Status pointers are never mutated in place (updateStatus replaces them),
+// so sharing them across snapshots is race-free; the map itself is copied so
+// a caller cannot corrupt the shared cache.
 func (im *InfraInitManager) GetStatus() map[string]*InfraInitStatus {
-	im.mu.RLock()
-	defer im.mu.RUnlock()
-
-	// Create a copy to avoid race conditions
-	status := make(map[string]*InfraInitStatus)
-	for k, v := range im.status {
-		status[k] = v
+	im.cacheMu.Lock()
+	if time.Now().Before(im.cacheExpiry) && im.cachedStatus != nil {
+		result := make(map[string]*InfraInitStatus, len(im.cachedStatus))
+		for k, v := range im.cachedStatus {
+			result[k] = v
+		}
+		im.cacheMu.Unlock()
+		return result
 	}
+	im.cacheMu.Unlock()
 
-	return status
+	im.mu.RLock()
+	result := make(map[string]*InfraInitStatus, len(im.status))
+	for k, v := range im.status {
+		result[k] = v
+	}
+	im.mu.RUnlock()
+
+	im.cacheMu.Lock()
+	im.cachedStatus = result
+	im.cacheExpiry = time.Now().Add(statusCacheTTL)
+	im.cacheMu.Unlock()
+	return result
 }
 
 // IsInitialized checks if a specific component is initialized

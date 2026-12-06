@@ -55,7 +55,7 @@ func (s *ProductsService) Get() any {
 func (s *ProductsService) RegisterRoutes(g *echo.Group) {
 	sub := g.Group("/products")
 	{
-		sub.GET("", s.getProducts)
+		sub.GET("", s.GetProducts)
 	}
 }
 
@@ -65,7 +65,7 @@ var products = []ProductItem{
 	{ID: 3, Name: "Keyboard", Price: 79.99},
 }
 
-func (s *ProductsService) getProducts(c echo.Context) error {
+func (s *ProductsService) GetProducts(c echo.Context) error {
 	return response.Success(c, slices.Clone(products), "Products retrieved successfully")
 }
 

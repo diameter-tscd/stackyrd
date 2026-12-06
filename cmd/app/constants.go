@@ -8,17 +8,11 @@ const (
 	DefaultBannerPath = "banner.txt"
 
 	DefaultAppName      = "stackyrd"
-	DefaultVersion      = "1.0.0"
+	DefaultVersion      = "1.0.5-clover"
 	DefaultEnv          = "development"
 	DefaultServerPort   = "8080"
 	DefaultStartupDelay = 3
 
-	ServiceGrafanaName    = "Grafana"
-	ServiceMinIOName      = "MinIO"
-	ServiceRedisCacheName = "Redis Cache"
-	ServiceKafkaName      = "Kafka Messaging"
-	ServicePostgreSQLName = "PostgreSQL"
-	ServiceMongoDBName    = "MongoDB"
 	ServiceCronName       = "Cron Scheduler"
 
 	ServiceConfigName     = "Configuration"

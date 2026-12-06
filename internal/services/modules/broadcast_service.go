@@ -137,7 +137,7 @@ func NewBroadcastService(enabled bool, logger *logger.Logger) *BroadcastService 
 func (s *BroadcastService) Name() string     { return "Broadcast Service" }
 func (s *BroadcastService) WireName() string { return "broadcast-service" }
 func (s *BroadcastService) Enabled() bool    { return s.enabled }
-func (s *BroadcastService) Get() any { return s }
+func (s *BroadcastService) Get() any         { return s }
 func (s *BroadcastService) Endpoints() []string {
 	return []string{"/events/stream/{stream_id}", "/events/broadcast", "/events/streams"}
 }
@@ -166,6 +166,9 @@ func (s *BroadcastService) streamEvents(c echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-cache")
 	c.Response().Header().Set("Connection", "keep-alive")
 	c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+
+	// SSE responses outlive the server-wide WriteTimeout.
+	_ = http.NewResponseController(c.Response()).SetWriteDeadline(time.Time{})
 
 	c.Response().WriteHeader(http.StatusOK)
 
@@ -230,9 +233,9 @@ func (s *BroadcastService) streamEvents(c echo.Context) error {
 
 func (s *BroadcastService) broadcastEvent(c echo.Context) error {
 	type BroadcastRequest struct {
-		StreamID string                 `json:"stream_id,omitempty"`
-		Type     string                 `json:"type" validate:"required"`
-		Message  string                 `json:"message" validate:"required"`
+		StreamID string         `json:"stream_id,omitempty"`
+		Type     string         `json:"type" validate:"required"`
+		Message  string         `json:"message" validate:"required"`
 		Data     map[string]any `json:"data,omitempty"`
 	}
 

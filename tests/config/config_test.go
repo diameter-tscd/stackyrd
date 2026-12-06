@@ -1,10 +1,13 @@
-package config
+package config_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"stackyrd/config"
 
 	"github.com/spf13/viper"
 )
@@ -23,7 +26,7 @@ func TestSaveTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := SaveTheme("ocean_blue"); err != nil {
+	if err := config.SaveTheme("ocean_blue"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +45,30 @@ func TestSaveTheme(t *testing.T) {
 
 func TestSaveThemeNoFile(t *testing.T) {
 	viper.Reset()
-	if err := SaveTheme("ocean_blue"); err == nil {
+	if err := config.SaveTheme("ocean_blue"); err == nil {
 		t.Fatal("expected error when no config file is loaded")
+	}
+}
+
+func TestSecretsAreNotSerialized(t *testing.T) {
+	cfg := config.Config{
+		Auth: config.AuthConfig{Type: "apikey", Secret: "AUTH_SECRET_VALUE"},
+		MCP:  config.MCPConfig{Enabled: true, Token: "MCP_TOKEN_VALUE"},
+		Encryption: config.EncryptionConfig{
+			Key: "ENCRYPTION_KEY_VALUE",
+		},
+	}
+
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"AUTH_SECRET_VALUE", "MCP_TOKEN_VALUE",
+		"ENCRYPTION_KEY_VALUE",
+	} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("serialized config leaked %q: %s", secret, data)
+		}
 	}
 }

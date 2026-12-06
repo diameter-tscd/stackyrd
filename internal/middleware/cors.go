@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	RegisterMiddleware("cors", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("cors", 40, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		mcpEndpoint := cfg.MCP.Endpoint
 		if mcpEndpoint == "" {
 			mcpEndpoint = "/mcp"

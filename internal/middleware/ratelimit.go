@@ -1,13 +1,10 @@
 package middleware
 
 import (
-	"context"
 	"hash/fnv"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"stackyrd/config"
@@ -15,35 +12,16 @@ import (
 	"stackyrd/pkg/response"
 
 	"github.com/labstack/echo/v4"
-	"github.com/redis/go-redis/v9"
-	"github.com/samber/oops"
 )
 
 func init() {
-	RegisterMiddleware("ratelimit", func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
+	RegisterMiddlewareWithOrder("ratelimit", 60, func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error) {
 		mcpEndpoint := cfg.MCP.Endpoint
 		if mcpEndpoint == "" {
 			mcpEndpoint = "/mcp"
 		}
-		var base echo.MiddlewareFunc
-		if cfg.Redis.Enabled {
-			logger.Info("Rate limit using Redis backend")
-			client := redis.NewClient(&redis.Options{
-				Addr:     cfg.Redis.Address,
-				Password: cfg.Redis.Password,
-				DB:       cfg.Redis.DB,
-			})
-			pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			pingErr := client.Ping(pingCtx).Err()
-			pingCancel()
-			if pingErr != nil {
-				return nil, oops.In("ratelimit-middleware").Tags("redis", "middleware-init").With("addr", cfg.Redis.Address).Wrapf(pingErr, "redis rate limiter: failed to connect")
-			}
-			base = RedisRateLimitWithConfig(logger, client, 60, time.Minute)
-		} else {
-			logger.Info("Rate limit using in-memory backend")
-			base = RateLimit()
-		}
+		logger.Info("Rate limit using in-memory backend")
+		base := RateLimit()
 		return func(next echo.HandlerFunc) echo.HandlerFunc {
 			rlHandler := base(next)
 			return func(c echo.Context) error {
@@ -197,74 +175,6 @@ func RateLimitPerUser(rate int, window time.Duration) echo.MiddlewareFunc {
 				})
 			}
 
-			return next(c)
-		}
-	}
-}
-
-type RedisRateLimiter struct {
-	client *redis.Client
-	rate   int
-	window time.Duration
-}
-
-func NewRedisRateLimiter(client *redis.Client, rate int, window time.Duration) *RedisRateLimiter {
-	return &RedisRateLimiter{
-		client: client,
-		rate:   rate,
-		window: window,
-	}
-}
-
-// redisSeq disambiguates same-millisecond requests so no two members in the
-// rate-limit zset collide (a colliding member would undercount the window).
-var redisSeq atomic.Int64
-
-func (rl *RedisRateLimiter) isAllowed(ctx context.Context, key string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
-	defer cancel()
-	now := time.Now().UnixMilli()
-	windowStart := now - rl.window.Milliseconds()
-	redisKey := "ratelimit:" + key
-
-	pipe := rl.client.Pipeline()
-
-	ws := strconv.FormatInt(windowStart, 10)
-	member := strconv.FormatInt(now, 10) + "-" + strconv.FormatInt(redisSeq.Add(1), 10)
-	pipe.ZRemRangeByScore(ctx, redisKey, "0", ws)
-	pipe.ZAdd(ctx, redisKey, redis.Z{Score: float64(now), Member: member})
-	pipe.ZCard(ctx, redisKey)
-	pipe.Expire(ctx, redisKey, rl.window)
-
-	cmders, err := pipe.Exec(ctx)
-	if err != nil {
-		return false, oops.In("ratelimit-middleware").Tags("redis").With("key", key).Wrapf(err, "redis rate limiter: pipeline exec failed")
-	}
-
-	countCmd, ok := cmders[2].(*redis.IntCmd)
-	if !ok {
-		return false, oops.In("ratelimit-middleware").Tags("redis").With("key", key).Errorf("redis rate limiter: unexpected pipeline result type")
-	}
-	return countCmd.Val() <= int64(rl.rate), nil
-}
-
-func RedisRateLimitWithConfig(log *logger.Logger, client *redis.Client, rate int, window time.Duration) echo.MiddlewareFunc {
-	limiter := NewRedisRateLimiter(client, rate, window)
-
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			ip := c.RealIP()
-			allowed, err := limiter.isAllowed(c.Request().Context(), ip)
-			if err != nil {
-				// Redis outage: fail open and let the request through, but log loudly.
-				log.Warn("Rate limiter failed open", "error", err.Error(), "ip", ip)
-				return next(c)
-			}
-			if !allowed {
-				return response.Error(c, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Rate limit exceeded. Please try again later.", map[string]any{
-					"retry_after": time.Now().Add(window).Unix(),
-				})
-			}
 			return next(c)
 		}
 	}

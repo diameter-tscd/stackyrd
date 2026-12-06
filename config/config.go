@@ -8,8 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
 )
 
@@ -24,6 +26,14 @@ var (
 	saveThemeMu       sync.Mutex
 	saveThemeLast     time.Time
 	saveThemeDebounce = 100 * time.Millisecond
+
+	watchOnce sync.Once
+	watchErr  error
+
+	hotReloadDisabled atomic.Bool
+
+	watchersMu sync.RWMutex
+	watchers   []func(*Config)
 )
 
 func setupViperDefaults() {
@@ -44,20 +54,19 @@ func setupViperDefaults() {
 	viper.SetDefault("server.services_endpoint", "/api/v1")
 	viper.SetDefault("auth.type", "none")
 
-	viper.SetDefault("redis.enabled", false)
-	viper.SetDefault("kafka.enabled", false)
-	viper.SetDefault("postgres.enabled", false)
-	viper.SetDefault("mongo.enabled", false)
 	viper.SetDefault("swagger.enabled", false)
-	viper.SetDefault("log.max_age_hours", 168)
-	viper.SetDefault("log.max_size_mb", 100)
 	viper.SetDefault("swagger.base_path", "/swagger")
+	viper.SetDefault("swagger.basic_auth.username", "")
+	viper.SetDefault("swagger.basic_auth.password", "")
+	viper.SetDefault("swagger.basic_auth.password_hash", "")
 	viper.SetDefault("metrics.enabled", false)
 	viper.SetDefault("metrics.path", "/metrics")
-	viper.SetDefault("webhook.enabled", false)
-	viper.SetDefault("webhook.timeout_seconds", 30)
-	viper.SetDefault("webhook.max_retries", 3)
-	viper.SetDefault("webhook.endpoint", "/api/v1/webhook")
+	viper.SetDefault("tracing.enabled", false)
+	viper.SetDefault("tracing.endpoint", "localhost:4318")
+	viper.SetDefault("tracing.insecure", true)
+	viper.SetDefault("tracing.sample_ratio", 1.0)
+	viper.SetDefault("tracing.service_name", "")
+	viper.SetDefault("tracing.logs_enabled", true)
 	viper.SetDefault("mcp.enabled", false)
 	viper.SetDefault("mcp.endpoint", "/mcp")
 	viper.SetDefault("mcp.token", "")
@@ -71,15 +80,51 @@ func setupViperDefaults() {
 	viper.SetDefault("mcp.exec_timeout", 10)
 	viper.SetDefault("mcp.exec_max_output", 65536)
 	viper.SetDefault("mcp.exec_allowed_commands", []string{})
+	viper.SetDefault("mcp.exec_allow_all", false)
+	viper.SetDefault("mcp.exec_allow_shell_ops", false)
+	viper.SetDefault("mcp.exec_workdir", ".")
+	viper.SetDefault("mcp.exec_deny_commands", []string{"rm", "mv", "curl", "wget", "nc", "ncat", "python", "python3", "node", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "su", "sudo", "doas", "chmod", "chown", "dd", "mkfs", "mount", "umount", "iptables", "docker", "kubectl", "ssh", "scp", "rsync"})
 	viper.SetDefault("mcp.filemanager_enabled", true)
-	viper.SetDefault("mcp.filemanager_root", ".")
-	viper.SetDefault("mcp.filemanager_max_upload", 209715200)
+	viper.SetDefault("mcp.filemanager_root", "var/mcp_filemanager")
+	viper.SetDefault("mcp.filemanager_max_upload", 20971520)
 	viper.SetDefault("mcp.filemanager_thumbnail_max_bytes", 10485760)
 	viper.SetDefault("mcp.filemanager_thumbnail_size", 256)
+	viper.SetDefault("mcp.filemanager_deny_paths", []string{".env", "config.yaml", "config.yml", "*.key", "*.pem", "*.p12", "*.jks", "secrets/", "dist/", "logs/", ".git/", "node_modules/"})
+	viper.SetDefault("mcp.filemanager_read_only", false)
+	viper.SetDefault("mcp.tools.exec", false)
+	viper.SetDefault("mcp.tools.filemanager", false)
+	viper.SetDefault("mcp.tools.db", false)
+	viper.SetDefault("mcp.tools.service_call", false)
+	viper.SetDefault("mcp.tools.system", false)
 	viper.SetDefault("mcp.db_enabled", false)
 	viper.SetDefault("mcp.db_timeout", 10)
-	viper.SetDefault("mcp.db_max_rows", 200)
+	viper.SetDefault("mcp.db_read_only", true)
+	viper.SetDefault("mcp.db_max_rows", 100)
+	viper.SetDefault("mcp.service_call_allow_paths", []string{})
+	viper.SetDefault("mcp.service_call_allow_methods", []string{"GET"})
+	viper.SetDefault("mcp.audit_log_enabled", true)
+	viper.SetDefault("mcp.audit_log_path", "logs/mcp_audit.log")
+	viper.SetDefault("mcp.log_level", "error")
 	viper.SetDefault("audit.skip_paths", []string{"/health", "/health/dependencies"})
+	viper.SetDefault("websocket.enabled", false)
+	viper.SetDefault("websocket.path", "/api/v1/ws")
+	viper.SetDefault("websocket.secure_only", true)
+	viper.SetDefault("websocket.allow_legacy", false)
+	viper.SetDefault("websocket.require_signature", true)
+	viper.SetDefault("websocket.read_buffer_size", 65536)
+	viper.SetDefault("websocket.write_buffer_size", 65536)
+	viper.SetDefault("websocket.max_message_size", 1048576)
+	viper.SetDefault("websocket.ping_interval", "30s")
+	viper.SetDefault("websocket.pong_wait", "60s")
+	viper.SetDefault("websocket.write_wait", "10s")
+	viper.SetDefault("websocket.nonce_ttl", "5m")
+	viper.SetDefault("websocket.crypto_provider", "ed25519")
+	viper.SetDefault("websocket.identity_registry_file", "certs/agents.json")
+	viper.SetDefault("websocket.enrollment_enabled", true)
+	viper.SetDefault("websocket.mtls.enabled", false)
+	viper.SetDefault("websocket.proxy.enabled", false)
+	viper.SetDefault("websocket.proxy.cert_header", "X-SSL-Client-Cert")
+	viper.SetDefault("websocket.proxy.identity_header", "X-SSL-Client-Subject")
 }
 
 type Config struct {
@@ -89,19 +134,23 @@ type Config struct {
 	Middleware MiddlewareConfig `mapstructure:"middleware"`
 	Auth       AuthConfig       `mapstructure:"auth"`
 	Swagger    SwaggerConfig    `mapstructure:"swagger"`
-	Redis      RedisConfig      `mapstructure:"redis"`
-	Kafka      KafkaConfig      `mapstructure:"kafka"`
-	Postgres   PostgresConfig   `mapstructure:"postgres"`
-	Mongo      MongoConfig      `mapstructure:"mongo"`
-	Webhook    WebhookConfig    `mapstructure:"webhook"`
 	MCP        MCPConfig        `mapstructure:"mcp"`
 	Metrics    MetricsConfig    `mapstructure:"metrics"`
-	Grafana    GrafanaConfig    `mapstructure:"grafana"`
 	Cron       CronConfig       `mapstructure:"cron"`
-	MinIO      MinIOConfig      `mapstructure:"minio"`
 	Encryption EncryptionConfig `mapstructure:"encryption"`
+	Tracing    TracingConfig    `mapstructure:"tracing"`
 	Log        LogConfig        `mapstructure:"log"`
 	Audit      AuditConfig      `mapstructure:"audit"`
+	Websocket  WebsocketConfig  `mapstructure:"websocket"`
+}
+
+type TracingConfig struct {
+	Enabled     bool    `mapstructure:"enabled"`
+	Endpoint    string  `mapstructure:"endpoint"`
+	Insecure    bool    `mapstructure:"insecure"`
+	SampleRatio float64 `mapstructure:"sample_ratio"`
+	ServiceName string  `mapstructure:"service_name"`
+	LogsEnabled bool    `mapstructure:"logs_enabled"`
 }
 
 type LogConfig struct {
@@ -119,6 +168,43 @@ type AuditConfig struct {
 	SkipPaths []string `mapstructure:"skip_paths"`
 }
 
+// WebsocketConfig holds secure WebSocket server-agent communication settings.
+type WebsocketConfig struct {
+	Enabled           bool           `mapstructure:"enabled"`
+	Path              string         `mapstructure:"path"`
+	SecureOnly        bool           `mapstructure:"secure_only"`
+	AllowLegacy       bool           `mapstructure:"allow_legacy"`
+	RequireSignature  bool           `mapstructure:"require_signature"`
+	ReadBufferSize    int            `mapstructure:"read_buffer_size"`
+	WriteBufferSize   int            `mapstructure:"write_buffer_size"`
+	MaxMessageSize    int64          `mapstructure:"max_message_size"`
+	PingInterval      string         `mapstructure:"ping_interval"`
+	PongWait          string         `mapstructure:"pong_wait"`
+	WriteWait         string         `mapstructure:"write_wait"`
+	NonceTTL          string         `mapstructure:"nonce_ttl"`
+	CryptoProvider    string         `mapstructure:"crypto_provider"`
+	IdentityRegistry  string         `mapstructure:"identity_registry_file"`
+	EnrollmentEnabled bool           `mapstructure:"enrollment_enabled"`
+	MTLS              WebsocketMTLS  `mapstructure:"mtls"`
+	Proxy             WebsocketProxy `mapstructure:"proxy"`
+}
+
+// WebsocketMTLS configures mutual TLS for WebSocket connections.
+type WebsocketMTLS struct {
+	Enabled      bool   `mapstructure:"enabled" json:"-"`
+	CAFile       string `mapstructure:"ca_file" json:"-"`
+	CertFile     string `mapstructure:"cert_file" json:"-"`
+	KeyFile      string `mapstructure:"key_file" json:"-"`
+	ClientCAFile string `mapstructure:"client_ca_file" json:"-"`
+}
+
+// WebsocketProxy configures reverse-proxy forwarded identity headers.
+type WebsocketProxy struct {
+	Enabled        bool   `mapstructure:"enabled"`
+	CertHeader     string `mapstructure:"cert_header"`
+	IdentityHeader string `mapstructure:"identity_header"`
+}
+
 // MiddlewareConfig is a dynamic map of middleware names to their enabled status.
 type MiddlewareConfig map[string]bool
 
@@ -130,20 +216,10 @@ func (m MiddlewareConfig) IsEnabled(middlewareName string) bool {
 	return true // Default to enabled if not specified
 }
 
-type WebhookConfig struct {
-	Enabled    bool              `mapstructure:"enabled"`
-	URL        string            `mapstructure:"url"`
-	Secret     string            `mapstructure:"secret"`
-	Timeout    int               `mapstructure:"timeout_seconds"`
-	MaxRetries int               `mapstructure:"max_retries"`
-	Headers    map[string]string `mapstructure:"headers"`
-	Endpoint   string            `mapstructure:"endpoint"`
-}
-
 type MCPConfig struct {
 	Enabled                      bool     `mapstructure:"enabled"`
 	Endpoint                     string   `mapstructure:"endpoint"`
-	Token                        string   `mapstructure:"token"`
+	Token                        string   `mapstructure:"token" json:"-"`
 	AllowedOrigins               []string `mapstructure:"allowed_origins"`
 	RateLimitEnabled             bool     `mapstructure:"rate_limit_enabled"`
 	RateLimitIP                  int      `mapstructure:"rate_limit_ip"`
@@ -154,23 +230,36 @@ type MCPConfig struct {
 	ExecTimeout                  int      `mapstructure:"exec_timeout"`
 	ExecMaxOutput                int      `mapstructure:"exec_max_output"`
 	ExecAllowedCommands          []string `mapstructure:"exec_allowed_commands"`
+	ExecAllowAll                 bool     `mapstructure:"exec_allow_all"`
+	ExecAllowShellOps            bool     `mapstructure:"exec_allow_shell_ops"`
+	ExecWorkdir                  string   `mapstructure:"exec_workdir"`
+	ExecDenyCommands             []string `mapstructure:"exec_deny_commands"`
 	FileManagerEnabled           bool     `mapstructure:"filemanager_enabled"`
 	FileManagerRoot              string   `mapstructure:"filemanager_root"`
 	FileManagerMaxUpload         int64    `mapstructure:"filemanager_max_upload"`
 	FileManagerThumbnailMaxBytes int64    `mapstructure:"filemanager_thumbnail_max_bytes"`
 	FileManagerThumbnailSize     int      `mapstructure:"filemanager_thumbnail_size"`
+	FileManagerDenyPaths         []string `mapstructure:"filemanager_deny_paths"`
+	FileManagerReadOnly          bool     `mapstructure:"filemanager_read_only"`
+	Tools                        MCPTools `mapstructure:"tools"`
 	DBEnabled                    bool     `mapstructure:"db_enabled"`
 	DBTimeout                    int      `mapstructure:"db_timeout"`
+	DBReadOnly                   bool     `mapstructure:"db_read_only"`
 	DBMaxRows                    int      `mapstructure:"db_max_rows"`
+	ServiceCallAllowPaths        []string `mapstructure:"service_call_allow_paths"`
+	ServiceCallAllowMethods      []string `mapstructure:"service_call_allow_methods"`
+	AuditLogEnabled              bool     `mapstructure:"audit_log_enabled"`
+	AuditLogPath                 string   `mapstructure:"audit_log_path"`
+	LogLevel                     string   `mapstructure:"log_level"`
 }
 
-type MinIOConfig struct {
-	Enabled         bool   `mapstructure:"enabled"`
-	Endpoint        string `mapstructure:"endpoint"`
-	AccessKeyID     string `mapstructure:"access_key_id"`
-	SecretAccessKey string `mapstructure:"secret_access_key"`
-	UseSSL          bool   `mapstructure:"use_ssl"`
-	BucketName      string `mapstructure:"bucket_name"`
+// MCPTools gates privileged MCP tool surfaces behind explicit opt-in flags.
+type MCPTools struct {
+	Exec        bool `mapstructure:"exec"`
+	FileManager bool `mapstructure:"filemanager"`
+	DB          bool `mapstructure:"db"`
+	ServiceCall bool `mapstructure:"service_call"`
+	System      bool `mapstructure:"system"`
 }
 
 type ExternalConfig struct {
@@ -190,14 +279,24 @@ type CronConfig struct {
 type EncryptionConfig struct {
 	Enabled             bool   `mapstructure:"enabled"`
 	Algorithm           string `mapstructure:"algorithm"`
-	Key                 string `mapstructure:"key"`
+	Key                 string `mapstructure:"key" json:"-"`
 	RotateKeys          bool   `mapstructure:"rotate_keys"`
 	KeyRotationInterval string `mapstructure:"key_rotation_interval"`
 }
 
 type SwaggerConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	BasePath string `mapstructure:"base_path"`
+	Enabled   bool             `mapstructure:"enabled"`
+	BasePath  string           `mapstructure:"base_path"`
+	BasicAuth SwaggerBasicAuth `mapstructure:"basic_auth"`
+}
+
+type SwaggerBasicAuth struct {
+	Username string `mapstructure:"username" json:"-"`
+	Password string `mapstructure:"password" json:"-"`
+	// PasswordHash is a bcrypt hash in htpasswd format (`htpasswd -nbB user pass`).
+	// When set it takes precedence over Password. Username may be left empty to
+	// accept any username and validate only the password.
+	PasswordHash string `mapstructure:"password_hash" json:"-"`
 }
 
 type TUIConfig struct {
@@ -206,15 +305,15 @@ type TUIConfig struct {
 }
 
 type AppConfig struct {
-	Name         string `mapstructure:"name"`
-	Version      string `mapstructure:"version"`
-	Debug        bool   `mapstructure:"debug"`
-	Env          string `mapstructure:"env"`
-	BannerPath   string `mapstructure:"banner_path"`
-	StartupDelay int    `mapstructure:"startup_delay"`
-	QuietStartup bool   `mapstructure:"quiet_startup"`
-	EnableTUI    bool   `mapstructure:"enable_tui"`
-	Theme        string `mapstructure:"theme"`
+	Name         string    `mapstructure:"name"`
+	Version      string    `mapstructure:"version"`
+	Debug        bool      `mapstructure:"debug"`
+	Env          string    `mapstructure:"env"`
+	BannerPath   string    `mapstructure:"banner_path"`
+	StartupDelay int       `mapstructure:"startup_delay"`
+	QuietStartup bool      `mapstructure:"quiet_startup"`
+	EnableTUI    bool      `mapstructure:"enable_tui"`
+	Theme        string    `mapstructure:"theme"`
 	TUI          TUIConfig `mapstructure:"tui"`
 }
 
@@ -236,65 +335,12 @@ func (s ServicesConfig) IsEnabled(serviceName string) bool {
 
 type AuthConfig struct {
 	Type   string `mapstructure:"type"`
-	Secret string `mapstructure:"secret"`
-}
-
-type RedisConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	Address  string `mapstructure:"address"`
-	Password string `mapstructure:"password"`
-	DB       int    `mapstructure:"db"`
-}
-
-type KafkaConfig struct {
-	Enabled bool     `mapstructure:"enabled"`
-	Brokers []string `mapstructure:"brokers"`
-	Topic   string   `mapstructure:"topic"`
-	GroupID string   `mapstructure:"group_id"`
-}
-
-type PostgresConnectionConfig struct {
-	Name            string `mapstructure:"name"`
-	Enabled         bool   `mapstructure:"enabled"`
-	Host            string `mapstructure:"host"`
-	Port            int    `mapstructure:"port"`
-	User            string `mapstructure:"user"`
-	Password        string `mapstructure:"password"`
-	DBName          string `mapstructure:"dbname"`
-	SSLMode         string `mapstructure:"sslmode"`
-	MaxOpenConns    int    `mapstructure:"max_open_conns"`
-	MaxIdleConns    int    `mapstructure:"max_idle_conns"`
-	ConnMaxLifetime string `mapstructure:"conn_max_lifetime"`
-}
-
-type PostgresConfig struct {
-	Enabled     bool                       `mapstructure:"enabled"`
-	Connections []PostgresConnectionConfig `mapstructure:"connections"`
-}
-
-type MongoConnectionConfig struct {
-	Name     string `mapstructure:"name"`
-	Enabled  bool   `mapstructure:"enabled"`
-	URI      string `mapstructure:"uri"`
-	Database string `mapstructure:"database"`
-}
-
-type MongoConfig struct {
-	Enabled     bool                    `mapstructure:"enabled"`
-	Connections []MongoConnectionConfig `mapstructure:"connections"`
+	Secret string `mapstructure:"secret" json:"-"`
 }
 
 type MetricsConfig struct {
 	Enabled bool   `mapstructure:"enabled"`
 	Path    string `mapstructure:"path"`
-}
-
-type GrafanaConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	URL      string `mapstructure:"url"`
-	APIKey   string `mapstructure:"api_key"`
-	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password"`
 }
 
 // LoadConfig loads configuration from local file or URL
@@ -374,6 +420,7 @@ func LoadConfigWithURL(configURL string) (*Config, error) {
 	if err := utils.LoadConfigFromURL(configURL); err != nil {
 		return nil, fmt.Errorf("failed to load config from URL: %w", err)
 	}
+	hotReloadDisabled.Store(true)
 
 	var cfg Config
 	if err := viper.Unmarshal(&cfg); err != nil {
@@ -386,6 +433,68 @@ func LoadConfigWithURL(configURL string) (*Config, error) {
 	configCacheMu.Unlock()
 
 	return &cfg, nil
+}
+
+// WatchConfig starts a single viper file watcher (no-op when the active config
+// came from a URL) and invokes fn on every successful reload. The cached config
+// is refreshed before callbacks run, so config.LoadConfig() returns fresh data.
+func WatchConfig(fn func(*Config)) error {
+	if fn != nil {
+		watchersMu.Lock()
+		watchers = append(watchers, fn)
+		watchersMu.Unlock()
+	}
+	watchOnce.Do(func() { watchErr = startConfigWatch() })
+	return watchErr
+}
+
+func startConfigWatch() error {
+	if hotReloadDisabled.Load() {
+		return nil
+	}
+	viperMu.Lock()
+	defer viperMu.Unlock()
+
+	setupViperDefaults()
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	viper.AddConfigPath(".")
+	viper.AddConfigPath("./config")
+
+	if err := viper.ReadInConfig(); err != nil {
+		var notFound viper.ConfigFileNotFoundError
+		if errors.As(err, &notFound) {
+			return nil
+		}
+		return fmt.Errorf("config watch: read config: %w", err)
+	}
+	if viper.ConfigFileUsed() == "" {
+		return nil
+	}
+
+	viper.OnConfigChange(func(_ fsnotify.Event) {
+		var cfg Config
+		if err := viper.Unmarshal(&cfg); err != nil {
+			return
+		}
+		if err := cfg.Validate(); err != nil {
+			return
+		}
+
+		configCacheMu.Lock()
+		configCache = &cfg
+		configCacheTime = time.Now()
+		configCacheMu.Unlock()
+
+		watchersMu.RLock()
+		fns := append([]func(*Config){}, watchers...)
+		watchersMu.RUnlock()
+		for _, w := range fns {
+			go w(&cfg)
+		}
+	})
+	viper.WatchConfig()
+	return nil
 }
 
 // SaveTheme persists app.theme back to the local config file so a runtime
@@ -441,7 +550,6 @@ func SaveTheme(name string) error {
 		comment := ""
 		if c := strings.Index(trimmed, "#"); c >= 0 {
 			comment = " " + trimmed[c:]
-			trimmed = trimmed[:c]
 		}
 		lines[i] = strings.Repeat(" ", indent) + "theme: " + fmt.Sprintf("%q", name) + comment
 		replaced = true

@@ -10,9 +10,9 @@ go mod download         # Install deps
 go run cmd/app/main.go  # Run (needs config.yaml in CWD)
 go test ./...           # All tests
 docker compose up       # Full dev stack (Redis, PG, Kafka, Mongo, Grafana, MinIO)
-cd scripts && go build -o yrd . # Build CLI (output: scripts/yrd)
 ./scripts/yrd init # Rename project + onboarding menu (build, docker, pkg, swagger)
 ./scripts/yrd build # Build server binary (output: dist/stackyrd)
+./scripts/yrd doctor # Check config, secrets, ports, and enabled backends
 ```
 
 ## Patterns
@@ -55,7 +55,6 @@ pkg/
   resilience/      # Circuit breaker, retry, timeout
   testing/         # Test helpers/mocks
   utils/           # System, HTTP, IO, date, numeric, strings, image, broadcast
-  webhook/         # Webhook handler
   websocket/       # WebSocket handler
 scripts/           # Standalone CLI module (build/service/pkg/swagger/docker), independent go.mod
 tests/             # Integration tests (mirrors src layout)

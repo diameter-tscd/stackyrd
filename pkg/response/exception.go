@@ -9,9 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/labstack/echo/v4"
-	"go.mongodb.org/mongo-driver/mongo"
 	"gorm.io/gorm"
 )
 
@@ -77,38 +75,8 @@ func Classify(err error) (kind, code, constraint, table string) {
 		return "validation", "VALIDATION_ERROR", "", ""
 	}
 
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		t := pgErr.TableName
-		if !traceDebug.Load() {
-			t = ""
-		}
-		return "sql", pgErr.Code, pgErr.ConstraintName, t
-	}
-
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "db", "NOT_FOUND", "", ""
-	}
-
-	var writeEx *mongo.WriteException
-	if errors.As(err, &writeEx) {
-		code := ""
-		if len(writeEx.WriteErrors) > 0 {
-			code = strconv.Itoa(writeEx.WriteErrors[0].Code)
-		}
-		return "mongo", code, "", ""
-	}
-	var cmdErr *mongo.CommandError
-	if errors.As(err, &cmdErr) {
-		return "mongo", strconv.Itoa(int(cmdErr.Code)), cmdErr.Name, ""
-	}
-	var bulkErr *mongo.BulkWriteException
-	if errors.As(err, &bulkErr) {
-		code := ""
-		if len(bulkErr.WriteErrors) > 0 {
-			code = strconv.Itoa(bulkErr.WriteErrors[0].Code)
-		}
-		return "mongo", code, "", ""
 	}
 
 	var httpErr *echo.HTTPError
@@ -118,10 +86,6 @@ func Classify(err error) (kind, code, constraint, table string) {
 
 	msg := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(msg, "redis"):
-		return "redis", "", "", ""
-	case strings.Contains(msg, "kafka"):
-		return "kafka", "", "", ""
 	case strings.Contains(msg, "unauthorized") || strings.Contains(msg, "unauthenticated"):
 		return "auth", "UNAUTHORIZED", "", ""
 	case strings.Contains(msg, "forbidden") || strings.Contains(msg, "permission denied"):

@@ -96,8 +96,8 @@ func (cm *ConfigManager) ValidateConfig(cfg *config.Config) error {
 		return fmt.Errorf("configuration is empty or invalid")
 	}
 	// Validate port availability
-	if err := utils.CheckPortAvailability(cfg.Server.Port); err != nil {
-		return fmt.Errorf("%s: %w", ErrPortError, err)
+	if err := utils.CheckPort(cfg.Server.Port); err != nil {
+		return fmt.Errorf("%s: %w", ErrPortError, fmt.Errorf("server port %s is already in use: %w", cfg.Server.Port, err))
 	}
 	return nil
 }

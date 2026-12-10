@@ -4,7 +4,7 @@ Quick setup guide.
 
 ## Prereqs
 
-- Go 1.25.3+
+- Go 1.27.5+
 - Docker Compose (optional, for databases)
 
 ## Run

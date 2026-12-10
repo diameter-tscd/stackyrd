@@ -127,10 +127,10 @@ response.Error(c, 400, "VALIDATION_ERROR", "msg")
 ## Testing Helpers
 
 ```go
-c, rec := testing.NewTestContext("GET", "/api/v1/items", nil)
+e := echo.New()
+req := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+rec := httptest.NewRecorder()
+c := e.NewContext(req, rec)
 handler(c)
-testing.AssertStatus(t, rec, 200)
-testing.AssertJSON(t, rec, map[string]any{"success": true})
+assert.Equal(t, http.StatusOK, rec.Code)
 ```
-
-See `pkg/testing/helpers.go` for full list.

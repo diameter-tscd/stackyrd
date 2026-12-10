@@ -1,12 +1,14 @@
 # Testing
 
-Use `pkg/testing` helpers.
+Use `testify/assert` + `httptest` + `echo.New()` (test mode) directly.
 
 ```go
-c, rec := testing.NewTestContext("POST", "/api/v1/users", body)
+e := echo.New()
+req := httptest.NewRequest(http.MethodPost, "/api/v1/users", body)
+rec := httptest.NewRecorder()
+c := e.NewContext(req, rec)
 handler(c)
-testing.AssertStatus(t, rec, 200)
-testing.AssertJSON(t, rec, map[string]any{"success": true})
+assert.Equal(t, http.StatusOK, rec.Code)
 ```
 
 Integration tests live in `tests/`.

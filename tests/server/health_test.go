@@ -5,8 +5,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"stackyrd/config"
+	"stackyrd/internal/middleware"
 	"stackyrd/internal/server"
 	"stackyrd/pkg/infrastructure"
 	"stackyrd/pkg/logger"
@@ -45,14 +47,42 @@ func TestConfigEndpointRedactsSecrets(t *testing.T) {
 	cfg.Server.Port = "0"
 	cfg.MCP.Enabled = true
 	cfg.MCP.Token = "MCP_TOKEN_VALUE"
+	cfg.Auth.Type = "jwt"
 	cfg.Auth.Secret = "AUTH_SECRET_VALUE"
 
 	s := server.New(cfg, logger.NewQuiet(false, nil))
 	s.InfraInitManager = infrastructure.NewInfraInitManager(s.Logger())
 	s.RegisterHealthEndpoints()
 
+	// Without auth configured the endpoint is refused outright (403).
+	noAuthCfg := &config.Config{}
+	noAuthCfg.Server.Port = "0"
+	noAuthS := server.New(noAuthCfg, logger.NewQuiet(false, nil))
+	noAuthS.InfraInitManager = infrastructure.NewInfraInitManager(s.Logger())
+	noAuthS.RegisterHealthEndpoints()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/config", nil)
 	rec := httptest.NewRecorder()
+	noAuthS.Echo().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 without auth configured (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	// With jwt auth configured but no token → 401.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/config", nil)
+	rec = httptest.NewRecorder()
+	s.Echo().ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 without token (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	// With a valid admin JWT the endpoint returns redacted config.
+	token, err := middleware.GenerateToken("u1", "u1", "", "admin", cfg.Auth.Secret, time.Minute)
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/config", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec = httptest.NewRecorder()
 	s.Echo().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -68,4 +98,3 @@ func TestConfigEndpointRedactsSecrets(t *testing.T) {
 		t.Fatalf("config response missing secrets_redacted: %s", body)
 	}
 }
-

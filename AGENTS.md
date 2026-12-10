@@ -1,6 +1,6 @@
 # stackyrd
 
-**Language:** Go 1.25.3 — **Module:** `github.com/diameter-tscd/stackyrd`
+**Language:** Go 1.27.5 — **Module:** `github.com/diameter-tscd/stackyrd`
 **Purpose:** Modular service framework built on Echo v4 with auto-discovered services, middleware, and infrastructure.
 
 ## Quick Reference
@@ -49,12 +49,8 @@ pkg/
   request/         # Request binding/validation
   tui/             # Bubbletea terminal UI
   metrics/         # Prometheus
-  pagination/      # Cursor-based
-  cache/           # Redis-backed
-  batch/           # Batch processing
-  resilience/      # Circuit breaker, retry, timeout
-  testing/         # Test helpers/mocks
-  utils/           # System, HTTP, IO, date, numeric, strings, image, broadcast
+  cache/           # In-memory generic cache with TTL
+  utils/           # System, HTTP, IO, image, broadcast
   websocket/       # WebSocket handler
 scripts/           # Standalone CLI module (build/service/pkg/swagger/docker), independent go.mod
 tests/             # Integration tests (mirrors src layout)

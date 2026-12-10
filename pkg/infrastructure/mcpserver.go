@@ -169,7 +169,7 @@ type MCPServer struct {
 	mu                sync.RWMutex
 	initManager       *InfraInitManager
 	services          []ServiceMeta
-StartTime time.Time
+	StartTime         time.Time
 	appName           string
 	appVersion        string
 	appEnv            string
@@ -217,23 +217,23 @@ StartTime time.Time
 	dbMaxRows int
 
 	// Privileged tool opt-in gates (mcp.tools.*), with master-toggle fallback.
-	ToolsExec          bool
-	ToolsFileManager   bool
-	ToolsDB            bool
-	ToolsServiceCall   bool
-	ToolsSystem        bool
-	execAllowAll       bool
-	execAllowShellOps  bool
-	execWorkdir        string
-	execDenyCommands   map[string]struct{}
-	fileManagerDeny    []string
+	ToolsExec           bool
+	ToolsFileManager    bool
+	ToolsDB             bool
+	ToolsServiceCall    bool
+	ToolsSystem         bool
+	execAllowAll        bool
+	execAllowShellOps   bool
+	execWorkdir         string
+	execDenyCommands    map[string]struct{}
+	fileManagerDeny     []string
 	fileManagerReadOnly bool
-	DbReadOnly         bool
-	serviceCallPaths   []string
-	serviceCallMethods map[string]struct{}
-	auditLogEnabled    bool
-	auditLogPath       string
-	McpLogLevel int // threshold; 0=debug,1=info,2=warn,3=error (higher = quieter)
+	DbReadOnly          bool
+	serviceCallPaths    []string
+	serviceCallMethods  map[string]struct{}
+	auditLogEnabled     bool
+	auditLogPath        string
+	McpLogLevel         int // threshold; 0=debug,1=info,2=warn,3=error (higher = quieter)
 }
 
 const (
@@ -459,53 +459,53 @@ func init() {
 		}
 		now := time.Now()
 		srv := &MCPServer{
-			enabled:           true,
-			endpoint:          cfg.MCP.Endpoint,
-			token:             token,
-			allowedOrigins:    cfg.MCP.AllowedOrigins,
-			logger:            log,
-			rateLimitEnabled:  cfg.MCP.RateLimitEnabled,
-			rateLimitMax:      max,
-			rateLimitWindow:   window,
-			rateLimitCooldown: cooldown,
-			rateLimitExclude:  exclude,
-			ipStates:          make(map[string]*ipState),
-			StartTime:         now,
-			appName:           cfg.App.Name,
-			appVersion:        cfg.App.Version,
-			appEnv:            cfg.App.Env,
-			serverPort:        cfg.Server.Port,
-			identity:          resolveIdentity(now),
-			ExecEnabled:       cfg.MCP.ExecEnabled,
-			execTimeout:       execTimeout,
-			execMaxOutput:     execMax,
-			execAllowed:       execAllowed,
-			buildInfo:         resolveBuildInfo(cfg),
-			FmEnabled:         cfg.MCP.FileManagerEnabled,
-			FmRoot:            fmRoot,
-			fmMaxUpload:       fmMax,
-			fmThumbMaxBytes:   fmThumbMax,
-			fmThumbSize:       fmThumbSize,
-			DbEnabled:         cfg.MCP.DBEnabled,
-			dbTimeout:         dbTimeout,
-			dbMaxRows:         dbMaxRows,
-			ToolsExec:         cfg.MCP.Tools.Exec,
-			ToolsFileManager:  cfg.MCP.Tools.FileManager,
-			ToolsDB:           cfg.MCP.Tools.DB,
-			ToolsServiceCall:  cfg.MCP.Tools.ServiceCall,
-			ToolsSystem:       cfg.MCP.Tools.System,
-			execAllowAll:      cfg.MCP.ExecAllowAll,
-			execAllowShellOps: cfg.MCP.ExecAllowShellOps,
-			execWorkdir:       strings.TrimSpace(cfg.MCP.ExecWorkdir),
-			execDenyCommands:  execDeny,
-			fileManagerDeny:   denyPaths,
+			enabled:             true,
+			endpoint:            cfg.MCP.Endpoint,
+			token:               token,
+			allowedOrigins:      cfg.MCP.AllowedOrigins,
+			logger:              log,
+			rateLimitEnabled:    cfg.MCP.RateLimitEnabled,
+			rateLimitMax:        max,
+			rateLimitWindow:     window,
+			rateLimitCooldown:   cooldown,
+			rateLimitExclude:    exclude,
+			ipStates:            make(map[string]*ipState),
+			StartTime:           now,
+			appName:             cfg.App.Name,
+			appVersion:          cfg.App.Version,
+			appEnv:              cfg.App.Env,
+			serverPort:          cfg.Server.Port,
+			identity:            resolveIdentity(now),
+			ExecEnabled:         cfg.MCP.ExecEnabled,
+			execTimeout:         execTimeout,
+			execMaxOutput:       execMax,
+			execAllowed:         execAllowed,
+			buildInfo:           resolveBuildInfo(cfg),
+			FmEnabled:           cfg.MCP.FileManagerEnabled,
+			FmRoot:              fmRoot,
+			fmMaxUpload:         fmMax,
+			fmThumbMaxBytes:     fmThumbMax,
+			fmThumbSize:         fmThumbSize,
+			DbEnabled:           cfg.MCP.DBEnabled,
+			dbTimeout:           dbTimeout,
+			dbMaxRows:           dbMaxRows,
+			ToolsExec:           cfg.MCP.Tools.Exec,
+			ToolsFileManager:    cfg.MCP.Tools.FileManager,
+			ToolsDB:             cfg.MCP.Tools.DB,
+			ToolsServiceCall:    cfg.MCP.Tools.ServiceCall,
+			ToolsSystem:         cfg.MCP.Tools.System,
+			execAllowAll:        cfg.MCP.ExecAllowAll,
+			execAllowShellOps:   cfg.MCP.ExecAllowShellOps,
+			execWorkdir:         strings.TrimSpace(cfg.MCP.ExecWorkdir),
+			execDenyCommands:    execDeny,
+			fileManagerDeny:     denyPaths,
 			fileManagerReadOnly: cfg.MCP.FileManagerReadOnly,
-			DbReadOnly:        cfg.MCP.DBReadOnly,
-			serviceCallPaths:  cfg.MCP.ServiceCallAllowPaths,
-			serviceCallMethods: serviceMethods,
-			auditLogEnabled:   cfg.MCP.AuditLogEnabled,
-			auditLogPath:      cfg.MCP.AuditLogPath,
-			McpLogLevel:       ParseMCPLogLevel(cfg.MCP.LogLevel),
+			DbReadOnly:          cfg.MCP.DBReadOnly,
+			serviceCallPaths:    cfg.MCP.ServiceCallAllowPaths,
+			serviceCallMethods:  serviceMethods,
+			auditLogEnabled:     cfg.MCP.AuditLogEnabled,
+			auditLogPath:        cfg.MCP.AuditLogPath,
+			McpLogLevel:         ParseMCPLogLevel(cfg.MCP.LogLevel),
 		}
 		mcpSingletonMu.Lock()
 		mcpSingleton = srv
@@ -693,7 +693,10 @@ func (m *MCPServer) Handler() echo.HandlerFunc {
 				})
 			}
 		}
-		body, err := io.ReadAll(io.LimitReader(c.Request().Body, 300<<20))
+		// Cap the body independently of the global BodyLimit middleware so this
+		// handler stays safe if mounted without it. 2MB covers any sane JSON-RPC
+		// request or batch.
+		body, err := io.ReadAll(io.LimitReader(c.Request().Body, 2<<20))
 		if err != nil {
 			return c.JSON(http.StatusBadRequest, jsonRPCResp{
 				JSONRPC: "2.0",
@@ -1214,12 +1217,16 @@ func (m *MCPServer) handleResourcesRead(params json.RawMessage) (any, *jsonRPCEr
 }
 
 func (m *MCPServer) toolDefs() []ToolDef {
+	m.mu.RLock()
+	cached := m.toolDefsCache
+	m.mu.RUnlock()
+	if cached != nil {
+		return cached
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.toolDefsCache == nil {
-		m.mu.Lock()
-		if m.toolDefsCache == nil {
-			m.toolDefsCache = m.buildToolDefs()
-		}
-		m.mu.Unlock()
+		m.toolDefsCache = m.buildToolDefs()
 	}
 	return m.toolDefsCache
 }
@@ -1315,10 +1322,10 @@ func (m *MCPServer) buildToolDefs() []ToolDef {
 			Name: "stackyrd_db", Description: "Query connected databases (reads) and, when mcp.db_read_only=false, writes. Raw SQL is classified; mutating DDL/DML rejected for pg_query.", InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"action":      map[string]any{"type": "string", "enum": []string{"status", "pg_query", "pg_exec"}, "description": "Operation"},
-					"connection":  map[string]any{"type": "string", "description": "Named pg connection (default: default connection)"},
-					"sql":         map[string]any{"type": "string", "description": "Raw SQL: single SELECT/WITH/EXPLAIN statement for pg_query"},
-					"limit":       map[string]any{"type": "integer", "description": "Max rows (default 50, capped by mcp.db_max_rows)"},
+					"action":     map[string]any{"type": "string", "enum": []string{"status", "pg_query", "pg_exec"}, "description": "Operation"},
+					"connection": map[string]any{"type": "string", "description": "Named pg connection (default: default connection)"},
+					"sql":        map[string]any{"type": "string", "description": "Raw SQL: single SELECT/WITH/EXPLAIN statement for pg_query"},
+					"limit":      map[string]any{"type": "integer", "description": "Max rows (default 50, capped by mcp.db_max_rows)"},
 				},
 				"required": []string{"action"},
 			},

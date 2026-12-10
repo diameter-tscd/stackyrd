@@ -62,7 +62,7 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GOTOOLCHAIN: local
+  GOTOOLCHAIN: auto
 
 permissions:
   contents: read
@@ -99,11 +99,33 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # ----------------------------------------
+      # Setup Go
+      # ----------------------------------------
+
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.25'
+          go-version: '1.27.x'
+          check-latest: true
           cache: true
+
+      - name: Verify Go Environment
+        run: |
+          echo "Go binary:"
+          which go
+
+          echo "Go version:"
+          go version
+
+          echo "Go environment:"
+          go env GOVERSION GOTOOLCHAIN GOPATH GOROOT
+
+          echo "Go toolchain verification:"
+          go version | grep -q 'go1.27' || {
+            echo "::error::Expected Go 1.27.x"
+            exit 1
+          }
 
       - name: Cache Go Build
         uses: actions/cache@v4
@@ -159,6 +181,7 @@ jobs:
           }}
         run: |
           go install github.com/sonatype-nexus-community/nancy@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Run Nancy
         if: >-
@@ -182,6 +205,9 @@ jobs:
           }}
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+          govulncheck -version
 
       - name: Run Govulncheck
         if: >-
@@ -244,6 +270,7 @@ jobs:
           }}
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Run Staticcheck
         if: >-
@@ -268,6 +295,7 @@ jobs:
           }}
         run: |
           go install github.com/go-critic/go-critic/cmd/gocritic@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Run Go-Critic
         if: >-
@@ -363,7 +391,6 @@ jobs:
           }}
         run: |
           RETENTION="${{ inputs.retention_days || 3 }}"
-
           REPORT_DIR=".github/security-reports"
 
           mkdir -p "$REPORT_DIR"
@@ -377,13 +404,11 @@ jobs:
             [ -f "$file" ] || continue
 
             FILE_EPOCH=$(echo "$file" | grep -oP '\d{10}(?=\.md$)' || true)
-
             [ -n "$FILE_EPOCH" ] || continue
 
             AGE=$((CURRENT_EPOCH - FILE_EPOCH))
 
             if [ "$AGE" -gt "$RETENTION_SECS" ]; then
-
               echo "Deleting old report: $file"
 
               DATETIME=$(echo "$file" | grep -oP '\d{8}_\d{6}' || true)
@@ -394,7 +419,6 @@ jobs:
                 rm -f "gosec_${DATETIME}.sarif"
                 rm -f "trivy_${DATETIME}.sarif"
               fi
-
             fi
           done
 
@@ -461,10 +485,10 @@ jobs:
       # Validate reports
       # ----------------------------------------
 
-      - name: Validate Security Reports
+      - name: Validate Reports
         run: |
           echo "Security reports:"
-          find .github/security-reports -type f -maxdepth 1 -print
+          find .github/security-reports -maxdepth 1 -type f -print
 
           if [ -z "$(find .github/security-reports -type f -print -quit)" ]; then
             echo "No security reports generated."

@@ -58,8 +58,6 @@ encryption:
   enabled: false
   algorithm: "aes-256-gcm"
   key: ""
-  rotate_keys: false
-  key_rotation_interval: "24h"
 
 mcp:
   enabled: true
@@ -121,22 +119,13 @@ audit:
 websocket:
   enabled: false                  # master toggle
   path: "/api/v1/ws"              # route mounted under this path
-  secure_only: true               # never fall back to unencrypted ws in production
   allow_legacy: false             # accept unsigned v1 messages (backward compat)
   require_signature: true         # require v2 signed envelopes
-  read_buffer_size: 65536
-  write_buffer_size: 65536
-  max_message_size: 1048576
-  ping_interval: "30s"
-  pong_wait: "60s"
-  write_wait: "10s"
   nonce_ttl: "5m"                 # replay-protection nonce TTL
   crypto_provider: "ed25519"      # ed25519 (default) | hybrid-ed25519-mlkem768 (feature-gated PQC)
-  identity_registry_file: "certs/agents.json"
   enrollment_enabled: true        # allow ?agent_id= enrollment when no transport identity
   mtls:
     enabled: false                # app-level mTLS (server verifies client certs)
-    ca_file: "certs/ca.pem"
     cert_file: "certs/server.pem"
     key_file: "certs/server-key.pem"
     client_ca_file: "certs/client-ca.pem"

@@ -162,12 +162,12 @@ func init() {
 ```go
 func init() {
 	registry.RegisterServiceWithDeps("x_service", func(cfg *config.Config, log *logger.Logger, deps *registry.Dependencies) interfaces.Service {
-		helper := registry.NewServiceHelper(cfg, log, deps)
-		if !helper.IsServiceEnabled("x_service") {
+		if !cfg.Services.IsEnabled("x_service") {
 			return nil
 		}
 		pg := deps.Postgres()   // *infrastructure.PostgresConnectionManager or nil
-		if !helper.RequireDependency("Postgres", pg != nil) {
+		if pg == nil {
+			log.Warn("x_service enabled but Postgres is not; service disabled")
 			return nil
 		}
 		db, ok := pg.GetDefaultConnection()

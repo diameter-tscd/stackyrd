@@ -104,8 +104,7 @@ Includes:
 ```go
 func init() {
     registry.RegisterService("orders_service", func(config *config.Config, logger *logger.Logger, deps *registry.Dependencies) interfaces.Service {
-        helper := registry.NewServiceHelper(config, logger, deps)
-        if !helper.IsServiceEnabled("orders_service") {
+        if !config.Services.IsEnabled("orders_service") {
             return nil
         }
         return NewOrders(true, logger)

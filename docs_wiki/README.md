@@ -8,6 +8,7 @@
 | [Architecture Overview](ARCHITECTURE.md) | Project layout and boot sequence |
 | [Development Guide](DEVELOPMENT.md) | Add services, middleware, and infra |
 | [API Docs](API_DOCS.md) | Swagger-generated endpoints |
+| [WebSockets](WEBSOCKET.md) | Hub basics and secure server-agent mode |
 
 ## Core Packages
 

@@ -54,6 +54,10 @@ func setupViperDefaults() {
 	viper.SetDefault("server.services_endpoint", "/api/v1")
 	viper.SetDefault("auth.type", "none")
 
+	viper.SetDefault("log.static", false)
+	viper.SetDefault("log.rotation", "daily")
+	viper.SetDefault("log.max_size_mb", 100)
+
 	viper.SetDefault("swagger.enabled", false)
 	viper.SetDefault("swagger.base_path", "/swagger")
 	viper.SetDefault("swagger.basic_auth.username", "")
@@ -146,11 +150,14 @@ type TracingConfig struct {
 }
 
 type LogConfig struct {
-	Enabled  bool   `mapstructure:"enabled"`
-	Path     string `mapstructure:"path"`
-	Filename string `mapstructure:"filename"`
-	MaxFiles int    `mapstructure:"max_files"`
-	Compress bool   `mapstructure:"compress"`
+	Enabled   bool   `mapstructure:"enabled"`
+	Path      string `mapstructure:"path"`
+	Filename  string `mapstructure:"filename"`
+	Static    bool   `mapstructure:"static"`
+	Rotation  string `mapstructure:"rotation"`
+	MaxSizeMB int    `mapstructure:"max_size_mb"`
+	MaxFiles  int    `mapstructure:"max_files"`
+	Compress  bool   `mapstructure:"compress"`
 }
 
 type AuditConfig struct {
@@ -382,6 +389,19 @@ func (cfg *Config) Validate() error {
 	}
 	if cfg.Log.MaxFiles < 0 {
 		return fmt.Errorf("invalid log.max_files: %d (must be >= 0)", cfg.Log.MaxFiles)
+	}
+	switch cfg.Log.Rotation {
+	case "":
+		cfg.Log.Rotation = "daily"
+	case "none", "daily", "size":
+	default:
+		return fmt.Errorf("invalid log.rotation: %s (must be none, daily, or size)", cfg.Log.Rotation)
+	}
+	if cfg.Log.Rotation == "size" && cfg.Log.MaxSizeMB < 1 {
+		return fmt.Errorf("invalid log.max_size_mb: %d (must be >= 1 when log.rotation is size)", cfg.Log.MaxSizeMB)
+	}
+	if cfg.Log.Rotation == "none" && !cfg.Log.Static {
+		return fmt.Errorf("invalid log.rotation: none requires log.static: true (otherwise logs have no output file)")
 	}
 	return nil
 }

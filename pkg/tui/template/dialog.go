@@ -82,7 +82,7 @@ func dialogTitleStyle() lipgloss.Style {
 
 func dialogBodyStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
-		Foreground(lipgloss.Color(dColor("text", "#e8e8e8"))).
+		Foreground(lipgloss.Color(dColor("text", "#F8F8F2"))).
 		MarginBottom(1)
 }
 
@@ -92,22 +92,21 @@ func dialogHintStyle() lipgloss.Style {
 		MarginTop(1)
 }
 
-func dialogOptionStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Padding(0, 1)
-}
-
+// Focused option follows the app-wide selection convention used by
+// StatusBadge/sidebar: bold text on a semantic background, so the exit dialog
+// highlight matches the rest of the TUI under the active theme.
 func dialogOptionActiveStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
 		Padding(0, 1).
 		Bold(true).
-		Foreground(lipgloss.Color(dColor("success", "#50FA7B"))).
-		Background(lipgloss.Color(dColor("dim", "#44444a")))
+		Foreground(lipgloss.Color(dColor("text", "#F8F8F2"))).
+		Background(lipgloss.Color(dColor("primary", "#8daea5")))
 }
 
 func dialogOptionInactiveStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
 		Padding(0, 1).
-		Foreground(lipgloss.Color(dColor("text", "#b0b0b0")))
+		Foreground(lipgloss.Color(dColor("dim", "#6272A4")))
 }
 
 // NewDialog creates a new dialog with the given configuration
@@ -128,7 +127,7 @@ func NewDialog(config DialogConfig) *DialogModel {
 		if config.InputPrompt == "" {
 			ti.Placeholder = "Enter value..."
 		}
-		ti.Cursor.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("#8daea5"))
+		ti.Cursor.Style = lipgloss.NewStyle().Foreground(lipgloss.Color(dColor("primary", "#8daea5")))
 		ti.CharLimit = 100
 		ti.Width = max(0, config.Width-4) // Account for padding
 		ti.SetValue(config.DefaultValue)

@@ -53,7 +53,7 @@ pkg/
   utils/           # System, HTTP, IO, image, broadcast
   websocket/       # WebSocket handler
 scripts/           # Standalone CLI module (build/service/pkg/swagger/docker), independent go.mod
-tests/             # Integration tests (mirrors src layout)
+tests/             # Integration tests (mirrors src layout) — ONLY location for *_test.go files (CI-enforced; scripts/ module excepted)
 docs/              # Auto-generated Swagger
 docs_wiki/         # Hand-written docs (update README.md TOC when changed)
 deployments/       # K8s manifests

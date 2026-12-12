@@ -40,11 +40,19 @@ log:
   enabled: true
   path: "logs"
   filename: "stackyrd.log"
+  static: false                  # mirror all logs to a single never-rotated stackyrd.log
+  rotation: "daily"              # none | daily | size (size also splits at max_size_mb)
+  max_size_mb: 100               # rotate when the current file reaches this size (rotation: size)
   max_files: 7
   compress: true
 ```
 
-Files are written as `logs/stackyrd.log.YYYY-MM-DD` (JSON lines). The logger auto-attaches the file writer in `internal/server/server.go` right after infrastructure init and `Dependencies.Seal()` via `logger.AddWriter()`, so it works in both console and TUI (`quiet`) modes. Requires `log.enabled: true`; the file is created on first write and rotated daily.
+- `rotation: daily` — one file per day, `stackyrd.log.YYYY-MM-DD`, shifted through `max_files` numbered archives (`.1.`, `.2.`, ...).
+- `rotation: size` — dated files that additionally rotate when the current file reaches `max_size_mb` (numbered archives per day).
+- `rotation: none` — no rotated files; requires `static: true`.
+- `static: true` — additionally mirrors every log line into a single, never-rotated `stackyrd.log` file (always present, unbounded). Combine with any rotation mode; set `rotation: none` for static-only logging.
+
+Files are written as `logs/stackyrd.log.YYYY-MM-DD` (JSON lines) and rotated per `log.rotation` (daily by default). The logger auto-attaches the file writer in `internal/server/server.go` right after infrastructure init and `Dependencies.Seal()` via `logger.AddWriter()`, so it works in both console and TUI (`quiet`) modes. Requires `log.enabled: true`; the file is created on first write.
 
 ## Log Export (OTLP)
 

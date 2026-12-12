@@ -1,6 +1,6 @@
 ---
 name: stackyrd-cli-dev
-description: Develop and maintain the standalone CLI in scripts/. Single binary with subcommands: build, service, pkg, swagger, docker.
+description: Develop and maintain the standalone CLI in scripts/. Single binary with subcommands: build, service, pkg, swagger, docker, install-tool.
 ---
 
 # stackyrd CLI Development
@@ -17,6 +17,7 @@ The scripts folder is a standalone Go module (`scripts/go.mod`). `scripts/yrd` i
 | `swagger` | `internal/swagger` | Generate OpenAPI docs |
 | `service` | `internal/service` | Scaffold service from templates |
 | `init` | `internal/init` | Rename project + guided onboarding menu (build, docker, pkg, swagger) |
+| `install-tool` | `internal/installtool` | Self-install yrd binary into user PATH (macOS/Linux/Windows) |
 
 Deep docs: `.agent/skills/scripts/{NAME}_SCRIPT.md`.
 
@@ -34,7 +35,8 @@ func Run(args []string)
 
 - **CLI flags:** stdlib `flag` package. No cobra/urfave — zero CLI framework deps.
 - **Project root:** walk up from CWD looking for `cmd/app/main.go` (`findProjectRoot()`). NOT `go.mod` — `scripts/` has its own go.mod and must not be mistaken for the stackyrd root. `-path <dir>` overrides auto-detection.
-- **Logger:** lightweight struct with `Info`/`Warn`/`Error`/`Success`/`Debug` + ANSI colors. Same pattern across all 6 scripts (teal-green info `\033[38;5;108m`, red errors `\033[38;5;167m`, yellow warnings `\033[38;5;186m`).
+- **Logger:** lightweight struct with `Info`/`Warn`/`Error`/`Success`/`Debug` + ANSI colors via `internal/theme` (e.g. `build.go`). Simpler subcommands (`doctor`, `install-tool`) use `theme.CB(...)` inline with plain `fmt` instead of a logger struct.
+- **Flags:** newer subcommands prefer `flag.NewFlagSet("<name>", flag.ExitOnError)` over mutating global `flag`.
 - **Multi-step workflows:** `[]struct{name string; fn func(*Logger) error}` + for-loop (see `build.go`)
 - `./scripts/yrd <command> [flags]` for all tooling
 - `./scripts/yrd -path <dir> <command>` for a specific project
@@ -58,4 +60,4 @@ func Run(args []string)
 
 ## Testing
 
-`cd scripts && go vet ./...` + `go test ./...`. Stdlib `testing.T` only. No test frameworks.
+`cd scripts && go vet ./...` + `go test ./...`. Stdlib `testing.T` only. No test frameworks. Tests live next to their package (`internal/init/init_test.go`, `internal/installtool/installtool_test.go`) — the repo-root `tests/`-only rule does not apply to the `scripts/` module.

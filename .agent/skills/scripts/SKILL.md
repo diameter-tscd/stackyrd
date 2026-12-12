@@ -1,6 +1,6 @@
 ---
 name: scripts
-description: Reference docs for the stackyrd CLI subcommands in scripts/ — build, service, pkg, swagger, docker, init. Use when working on or invoking a specific yrd subcommand implementation.
+description: Reference docs for the stackyrd CLI subcommands in scripts/ — build, service, pkg, swagger, docker, init, install-tool. Use when working on or invoking a specific yrd subcommand implementation.
 ---
 
 # Stackyrd Scripts Reference
@@ -15,3 +15,4 @@ Deep reference docs for each `scripts/yrd` subcommand implementation in `scripts
 - `SWAGGER_SCRIPT.md` — `yrd swagger` (generate OpenAPI docs)
 - `DOCKER_SCRIPT.md` — `yrd docker` (multi-stage Docker build, 10 targets)
 - `INIT_SCRIPT.md` — `yrd init` (rename project + onboarding menu)
+- `INSTALL_TOOL_SCRIPT.md` — `yrd install-tool` (self-install yrd into user PATH)

@@ -10,7 +10,7 @@ go mod download         # Install deps
 go run cmd/app/main.go  # Run (needs config.yaml in CWD)
 go test ./...           # All tests
 docker compose up       # Full dev stack (Redis, PG, Kafka, Mongo, Grafana, MinIO)
-./scripts/yrd init # Rename project + onboarding menu (build, docker, pkg, swagger)
+./scripts/yrd init # Create new project from template (non-project dir) + rename + onboarding menu
 ./scripts/yrd build # Build server binary (output: dist/stackyrd)
 ./scripts/yrd doctor # Check config, secrets, ports, and enabled backends
 ```

@@ -16,7 +16,7 @@ The scripts folder is a standalone Go module (`scripts/go.mod`). `scripts/yrd` i
 | `pkg` | `internal/pkg` | Install infra from GitHub index |
 | `swagger` | `internal/swagger` | Generate OpenAPI docs |
 | `service` | `internal/service` | Scaffold service from templates |
-| `init` | `internal/init` | Rename project + guided onboarding menu (build, docker, pkg, swagger) |
+| `init` | `internal/init` | Create new project from template zip (when no project found) + rename + onboarding menu |
 | `install-tool` | `internal/installtool` | Self-install yrd binary into user PATH (macOS/Linux/Windows) |
 
 Deep docs: `.agent/skills/scripts/{NAME}_SCRIPT.md`.
@@ -37,6 +37,8 @@ func Run(args []string)
 - **Project root:** walk up from CWD looking for `cmd/app/main.go` (`findProjectRoot()`). NOT `go.mod` — `scripts/` has its own go.mod and must not be mistaken for the stackyrd root. `-path <dir>` overrides auto-detection.
 - **Logger:** lightweight struct with `Info`/`Warn`/`Error`/`Success`/`Debug` + ANSI colors via `internal/theme` (e.g. `build.go`). Simpler subcommands (`doctor`, `install-tool`) use `theme.CB(...)` inline with plain `fmt` instead of a logger struct.
 - **Flags:** newer subcommands prefer `flag.NewFlagSet("<name>", flag.ExitOnError)` over mutating global `flag`.
+- **Manual path fallback:** when a subcommand fails to find the project root or load a file (config.yaml), call `internal/askpath` (`askpath.Project(err)` / `askpath.File(what, missingPath)`) to prompt interactively; it warns on nonexistent paths, expands `~`, and no-ops (suggesting `yrd -path <dir>`) in non-interactive sessions.
+- **Download progress:** wrap any HTTP download body with `internal/pacman` — `body, finish := pacman.Reader(resp.Body, label, resp.ContentLength)` then `io.Copy(dst, body)` + `finish()`. Draws a pacman-eats-dots bar (size + speed) on stdout, TTY-only (silent in CI).
 - **Multi-step workflows:** `[]struct{name string; fn func(*Logger) error}` + for-loop (see `build.go`)
 - `./scripts/yrd <command> [flags]` for all tooling
 - `./scripts/yrd -path <dir> <command>` for a specific project

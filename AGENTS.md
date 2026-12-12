@@ -1,7 +1,7 @@
 # stackyrd
 
 **Language:** Go 1.27.5 — **Module:** `github.com/diameter-tscd/stackyrd`
-**Purpose:** Modular service framework built on Echo v4 with auto-discovered services, middleware, and infrastructure.
+**Purpose:** Modular service framework with auto-discovered services, middleware, and infrastructure.
 
 ## Quick Reference
 
@@ -34,20 +34,20 @@ docker compose up       # Full dev stack (Redis, PG, Kafka, Mongo, Grafana, MinI
 
 ```
 cmd/app/           # Entry point, CLI flags, bootstrap
-config/            # Viper config structs (config.yaml is source of truth)
+config/            # Config structs (config.yaml is source of truth)
 internal/
   middleware/      # HTTP middleware (auto-registered via init())
-  server/          # Echo server, health endpoints, graceful shutdown
+  server/          # HTTP server, health endpoints, graceful shutdown
   services/modules/ # Business logic services
 pkg/
   assets/          # Embedded assets (banner.txt)
   interfaces/      # Service interface
   registry/        # Service factory registry, DI container
   infrastructure/  # Redis, PG, Mongo, Kafka, MinIO, Grafana, Cron, etc.
-  logger/          # Zerolog structured logging
+  logger/          # Structured logging
   response/        # API response helpers
   request/         # Request binding/validation
-  tui/             # Bubbletea terminal UI
+  tui/             # Terminal UI
   metrics/         # Prometheus
   cache/           # In-memory generic cache with TTL
   utils/           # System, HTTP, IO, image, broadcast
@@ -61,7 +61,7 @@ deployments/       # K8s manifests
 
 ## Config
 
-`config.yaml` at repo root. Loaded via Viper (YAML + env overrides). Struct in `config/config.go` with typed sections: `App`, `Server`, `Services`, `Middleware`, `Auth`, `Redis`, `Kafka`, `Postgres`, `Mongo`, `Grafana`, `Minio`, `Cron`, `Encryption`.
+`config.yaml` at repo root. Loaded from YAML with env overrides. Struct in `config/config.go` with typed sections: `App`, `Server`, `Services`, `Middleware`, `Auth`, `Redis`, `Kafka`, `Postgres`, `Mongo`, `Grafana`, `Minio`, `Cron`, `Encryption`.
 
 **Never commit secrets in config.yaml** — use env vars in production.
 

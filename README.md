@@ -12,7 +12,7 @@
 </div>
 <br>
 
-**stackyrd** is an open-source, modular service framework for Go built on [Echo](https://github.com/labstack/echo). It provides a layered architecture with auto-discovered services, middleware, and infrastructure components - so you can focus on business logic while the framework handles wiring, observability, and lifecycle.
+**stackyrd** is an open-source, modular service framework for Go. It provides a layered architecture with auto-discovered services, middleware, and infrastructure components - so you can focus on business logic while the framework handles wiring, observability, and lifecycle.
 
 ### Core Architecture
 
@@ -21,7 +21,7 @@
 | **Services** | Business logic modules auto-registered via `init()`, toggled via config |
 | **Middleware** | Pluggable HTTP middleware chain (JWT, CORS, rate-limit, audit, security headers) |
 | **Infrastructure** | Managed clients for Redis, PostgreSQL, Kafka, MongoDB, MinIO, Grafana - with async init and health checks |
-| **TUI / Console** | Interactive bubbletea dashboard or console fallback |
+| **TUI / Console** | Interactive terminal dashboard or console fallback |
 
 ### What you can build
 

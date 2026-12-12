@@ -10,7 +10,7 @@ flowchart TB
     end
 
     subgraph config["config/"]
-        cfg["Config (viper)<br/>YAML + env overrides"]
+        cfg["Config<br/>YAML + env overrides"]
     end
 
     subgraph infra["pkg/infrastructure/"]
@@ -31,7 +31,7 @@ flowchart TB
     end
 
     subgraph server["internal/server/"]
-        srv["Echo server<br/>routes / health / metrics"]
+        srv["HTTP server<br/>routes / health / metrics"]
     end
 
     main --> app
@@ -76,14 +76,14 @@ sequenceDiagram
 
     srv->>mw: ApplyConfig(cfg)
     srv->>mw: AutoDiscoverMiddlewares()
-    mw-->>srv: []echo.MiddlewareFunc
+    mw-->>srv: []MiddlewareFunc
     srv->>srv: e.Use(mw...)
 
     srv->>compReg: RouteRegistrar routes
 
     srv->>svc: AutoDiscoverServices(cfg, logger, deps)
     svc-->>srv: []interfaces.Service
-    srv->>svc: Boot(echo)
+    srv->>svc: Boot(router)
     svc->>srv: RegisterRoutes on /api/v1
 
     srv->>srv: e.Start(":" + port)
@@ -101,9 +101,9 @@ flowchart LR
     end
 
     subgraph Middleware["Middleware (internal/middleware/)"]
-        M1["echo.MiddlewareFunc"]
+        M1["MiddlewareFunc"]
         M2["init() → RegisterMiddleware(name, factory)"]
-        M3["factory: cfg, logger → echo.MiddlewareFunc"]
+        M3["factory: cfg, logger → MiddlewareFunc"]
         M4["config.yaml: middleware.{name}: true/false"]
     end
 
@@ -125,14 +125,14 @@ flowchart LR
 ```mermaid
 flowchart TD
     req["HTTP Request"]
-    recover["echo.Recover()"]
+    recover["Recovery middleware"]
     mws["Auto-discovered Middleware<br/>request_id → logger → permission_check → jwt → security"]
     notfound["404 / 405 handler"]
     infraRoutes["Infrastructure Routes<br/>(RouteRegistrar)"]
     apiGroup["/api/v1 group"]
     services["Service Routes<br/>users / products / tasks / ..."]
     handler["Handler func"]
-    bind["request.Bind(c, &target)<br/>Validate via go-playground/validator"]
+    bind["request.Bind(c, &target)<br/>validates input"]
     deps["deps.Redis() / deps.Postgres() / ...<br/>typed getters (nil if absent)"]
     response["response.Success / Created / Error"]
 
@@ -229,12 +229,12 @@ flowchart TD
     flags["parseFlags()<br/>-c / -port / -verbose / -env"]
     cm["ConfigManager"]
     url{{"configURL != ''?"}}
-    file["LoadConfigFromFile()<br/>viper.ReadInConfig()<br/>./config.yaml or ./config/config.yaml"]
+    file["LoadConfigFromFile()<br/>read config file<br/>./config.yaml or ./config/config.yaml"]
     remote["LoadConfigFromURL()<br/>utils.LoadConfigFromURL()"]
-    unmarshal["viper.Unmarshal(&cfg)<br/>Config struct"]
+    unmarshal["Unmarshal<br/>Config struct"]
     validate["ValidateConfig(cfg)<br/>port availability"]
-    defaults["viper defaults:<br/>app.name / server.port /<br/>redis.enabled=false / ..."]
-    env["viper.AutomaticEnv()<br/>APP_NAME / SERVER_PORT / ..."]
+    defaults["config defaults:<br/>app.name / server.port /<br/>redis.enabled=false / ..."]
+    env["env overrides:<br/>APP_NAME / SERVER_PORT / ..."]
 
     flags --> cm
     cm --> url
@@ -259,7 +259,7 @@ flowchart TB
     end
 
     subgraph Metrics["Observability"]
-        m1["Prometheus metrics<br/>GET /metrics"]
+        m1["Metrics endpoint<br/>GET /metrics"]
         m2["Metrics struct<br/>HTTPRequestsTotal / Duration / Size<br/>DB / Cache / CircuitBreaker<br/>Webhook / WebSocket / Batch"]
     end
 

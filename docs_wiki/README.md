@@ -14,7 +14,7 @@
 | Package | Feature |
 |---------|---------|
 | `pkg/websocket` | Hub‑based real‑time communication |
-| `pkg/metrics` | Prometheus metrics collection |
+| `pkg/metrics` | Metrics collection |
 | `pkg/webhook` | HTTP webhook client & server |
 | `pkg/infrastructure` | MCP server, redis, postgres, etc |
 | `pkg/logger` | Structured JSON logging |

@@ -139,6 +139,9 @@ log:
   enabled: true
   path: "logs"
   filename: "stackyrd.log"
+  static: false                  # mirror all logs to a single never-rotated stackyrd.log
+  rotation: "daily"              # none | daily | size (size also splits at max_size_mb)
+  max_size_mb: 100               # rotate when the current file reaches this size (rotation: size)
   max_files: 7
   compress: true
 

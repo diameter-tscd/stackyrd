@@ -27,7 +27,7 @@ Thank you for taking the time to contribute! This document sets out the ground r
 
 ### Prerequisites
 
-- **Go 1.25.3** — [download](https://go.dev/dl/)
+- **Go 1.27.5** — [download](https://go.dev/dl/)
 - **Docker + Docker Compose** — for the dev environment stack
 - **Git** — for version control
 - Optional: `garble` (`go install mvdan.cc/garble@latest`) — for obfuscated builds

@@ -265,7 +265,9 @@ func (s *Server) RegisterHealthEndpoints() {
 	})
 
 	// Secrets are omitted from the response via json:"-" tags on the config
-	// structs, so this endpoint is safe to expose to authenticated callers.
+	// structs, but the topology itself is sensitive. This endpoint is refused
+	// when no auth is configured: auth.type=apikey is enforced by the global
+	// APIKeyAuth middleware; auth.type=jwt additionally requires an admin role.
 	s.e.GET("/api/v1/config", func(c echo.Context) error {
 		cfg := s.getConfig()
 		return response.Success(c, map[string]any{
@@ -280,6 +282,22 @@ func (s *Server) RegisterHealthEndpoints() {
 			"audit":            cfg.Audit,
 			"secrets_redacted": true,
 		})
+	}, func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			auth := s.getConfig().Auth
+			switch auth.Type {
+			case "apikey":
+				// Already validated by the global APIKeyAuth middleware.
+				return next(c)
+			case "jwt":
+				if auth.Secret == "" {
+					return response.Forbidden(c, "config endpoint requires a non-empty auth.secret")
+				}
+				return middleware.JWTRequired(auth.Secret)(middleware.RequireAdmin()(next))(c)
+			default:
+				return response.Forbidden(c, "config endpoint requires auth.type=apikey or auth.type=jwt with a non-empty auth.secret")
+			}
+		}
 	})
 }
 

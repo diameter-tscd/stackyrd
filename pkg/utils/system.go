@@ -1,20 +1,16 @@
 package utils
 
 import (
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"runtime"
-	"sync"
 	"sync/atomic"
 	"time"
 )
 
 var (
 	runtimeMemStats  atomic.Pointer[runtime.MemStats]
-	statsMutex       sync.Mutex
-	runtimeStats     atomic.Bool
 	memSelfInterval  atomic.Int64 // nanoseconds
 	memSelfLastFetch atomic.Int64 // UnixNano
 	memSelfValue     atomic.Uint64
@@ -24,33 +20,6 @@ var (
 	routineFirstFetched atomic.Bool
 	routineValue        atomic.Int32
 )
-
-// getRuntimeStats gathers runtime.
-func getRuntimeStats() runtime.MemStats {
-	if !runtimeStats.Load() {
-		statsMutex.Lock()
-		if !runtimeStats.Load() { // double-check
-			staged := runtime.MemStats{}
-			runtime.ReadMemStats(&staged)
-			runtimeMemStats.Store(&staged)
-			memSelfInterval.Store(int64(5 * time.Second))
-			memSelfValue.Store(0)
-			routineValue.Store(0)
-			routineInterval.Store(int64(5 * time.Second))
-			runtimeStats.Store(true)
-		}
-		statsMutex.Unlock()
-	}
-	// Atomically load pointer — loads on Ptr-typed atomics are already fully
-	// synchronised, so copying the dereferenced struct is race-free without a
-	// spin-loop (the old double-Load pattern never converged here, as the
-	// background writer only swaps the pointer every 5 s).
-	p := runtimeMemStats.Load()
-	if p == nil {
-		return runtime.MemStats{}
-	}
-	return *p
-}
 
 // GetMemSelf gathers stackyrd memory usage.
 func GetMemSelf() uint64 {
@@ -154,16 +123,6 @@ func ClearScreen() {
 
 	cmd.Stdout = os.Stdout
 	_ = cmd.Run()
-}
-
-// CheckPortAvailability checks if the required ports are available before starting the application
-func CheckPortAvailability(serverPort string) error {
-	// Check server port
-	if err := CheckPort(serverPort); err != nil {
-		return fmt.Errorf("server port %s is already in use: %w", serverPort, err)
-	}
-
-	return nil
 }
 
 // CheckPort checks if a specific port is available

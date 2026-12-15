@@ -110,7 +110,10 @@ func (app *Application) loadBannerStep(ctx *AppContext) error {
 
 // checkPortStep checks port availability
 func (app *Application) checkPortStep(ctx *AppContext) error {
-	return utils.CheckPortAvailability(app.config.Server.Port)
+	if err := utils.CheckPort(app.config.Server.Port); err != nil {
+		return fmt.Errorf("server port %s is already in use: %w", app.config.Server.Port, err)
+	}
+	return nil
 }
 
 func (app *Application) applyTheme() {

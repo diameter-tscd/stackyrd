@@ -11,6 +11,7 @@ import (
 
 	"stackyrd/config"
 	"stackyrd/pkg/logger"
+	"stackyrd/pkg/utils"
 
 	"github.com/rs/zerolog"
 )
@@ -23,6 +24,7 @@ type FileLogger struct {
 	compress    bool
 	currentDate string
 	file        *os.File
+	log         *logger.Logger
 }
 
 func init() {
@@ -49,6 +51,7 @@ func init() {
 			maxFiles:    max(1, cfg.Log.MaxFiles),
 			compress:    cfg.Log.Compress,
 			currentDate: time.Now().Format("2006-01-02"),
+			log:         l,
 		}
 		fl.openCurrentFile()
 		return fl, nil
@@ -181,27 +184,39 @@ func (f *FileLogger) rotateLocked() {
 	f.openCurrentFile()
 	for _, j := range compressJobs {
 		src, dst := j[0], j[1]
-		go func() {
-			f.compressFile(src, dst)
-			os.Remove(src)
-		}()
+		utils.GoSafe(f.log, func() {
+			if err := f.compressFile(src, dst); err != nil {
+				f.log.Error("log compression failed, keeping source file", err, "src", src)
+				return
+			}
+			if err := os.Remove(src); err != nil {
+				f.log.Warn("failed to remove compressed log source", "src", src, "error", err)
+			}
+		})
 	}
 }
 
-func (f *FileLogger) compressFile(src, dst string) {
+func (f *FileLogger) compressFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return
+		return err
 	}
 	defer in.Close()
 
 	out, err := os.Create(dst)
 	if err != nil {
-		return
+		return err
 	}
-	defer out.Close()
 
 	gzw := gzip.NewWriter(out)
-	io.Copy(gzw, in)
-	gzw.Close()
+	if _, err := io.Copy(gzw, in); err != nil {
+		gzw.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := gzw.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return out.Close()
 }

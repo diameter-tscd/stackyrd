@@ -7,7 +7,7 @@ import (
 )
 
 func BenchmarkCacheGet(b *testing.B) {
-	c := cache.NewShardedCache[string]()
+	c := cache.New[string]()
 
 	for i := 0; i < 1000; i++ {
 		c.Set(string(rune(i)), "value"+string(rune(i)), 0)

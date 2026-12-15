@@ -12,8 +12,6 @@ var DashboardWriter io.Writer = &DashboardLogWriter{}
 
 func SetDashboardBroadcaster(eb *EventBroadcaster) { dashboardBroadcaster = eb }
 
-func GetDashboardBroadcaster() *EventBroadcaster { return dashboardBroadcaster }
-
 type DashboardLogWriter struct{}
 
 func (w *DashboardLogWriter) Write(p []byte) (int, error) {

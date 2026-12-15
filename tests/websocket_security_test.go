@@ -177,11 +177,10 @@ func TestWebSocketSecurity_PolicyAllowLegacy(t *testing.T) {
 func TestWebSocketSecurity_TLSConfig(t *testing.T) {
 	cfg := config.WebsocketConfig{
 		MTLS: config.WebsocketMTLS{
-			Enabled:        true,
-			CAFile:         "testdata/nonexistent-ca.pem",
-			CertFile:       "testdata/nonexistent-cert.pem",
-			KeyFile:        "testdata/nonexistent-key.pem",
-			ClientCAFile:   "testdata/nonexistent-client-ca.pem",
+			Enabled:      true,
+			CertFile:     "testdata/nonexistent-cert.pem",
+			KeyFile:      "testdata/nonexistent-key.pem",
+			ClientCAFile: "testdata/nonexistent-client-ca.pem",
 		},
 	}
 	_, err := security.BuildTLSConfig(cfg)

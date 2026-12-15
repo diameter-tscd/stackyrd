@@ -108,18 +108,10 @@ func setupViperDefaults() {
 	viper.SetDefault("audit.skip_paths", []string{"/health", "/health/dependencies"})
 	viper.SetDefault("websocket.enabled", false)
 	viper.SetDefault("websocket.path", "/api/v1/ws")
-	viper.SetDefault("websocket.secure_only", true)
 	viper.SetDefault("websocket.allow_legacy", false)
 	viper.SetDefault("websocket.require_signature", true)
-	viper.SetDefault("websocket.read_buffer_size", 65536)
-	viper.SetDefault("websocket.write_buffer_size", 65536)
-	viper.SetDefault("websocket.max_message_size", 1048576)
-	viper.SetDefault("websocket.ping_interval", "30s")
-	viper.SetDefault("websocket.pong_wait", "60s")
-	viper.SetDefault("websocket.write_wait", "10s")
 	viper.SetDefault("websocket.nonce_ttl", "5m")
 	viper.SetDefault("websocket.crypto_provider", "ed25519")
-	viper.SetDefault("websocket.identity_registry_file", "certs/agents.json")
 	viper.SetDefault("websocket.enrollment_enabled", true)
 	viper.SetDefault("websocket.mtls.enabled", false)
 	viper.SetDefault("websocket.proxy.enabled", false)
@@ -154,14 +146,11 @@ type TracingConfig struct {
 }
 
 type LogConfig struct {
-	Enabled       bool   `mapstructure:"enabled"`
-	Path          string `mapstructure:"path"`
-	Filename      string `mapstructure:"filename"`
-	MaxFiles      int    `mapstructure:"max_files"`
-	MaxAgeHours   int    `mapstructure:"max_age_hours"`
-	MaxSizeMB     int    `mapstructure:"max_size_mb"`
-	Compress      bool   `mapstructure:"compress"`
-	CompressAfter int    `mapstructure:"compress_after"`
+	Enabled  bool   `mapstructure:"enabled"`
+	Path     string `mapstructure:"path"`
+	Filename string `mapstructure:"filename"`
+	MaxFiles int    `mapstructure:"max_files"`
+	Compress bool   `mapstructure:"compress"`
 }
 
 type AuditConfig struct {
@@ -172,18 +161,10 @@ type AuditConfig struct {
 type WebsocketConfig struct {
 	Enabled           bool           `mapstructure:"enabled"`
 	Path              string         `mapstructure:"path"`
-	SecureOnly        bool           `mapstructure:"secure_only"`
 	AllowLegacy       bool           `mapstructure:"allow_legacy"`
 	RequireSignature  bool           `mapstructure:"require_signature"`
-	ReadBufferSize    int            `mapstructure:"read_buffer_size"`
-	WriteBufferSize   int            `mapstructure:"write_buffer_size"`
-	MaxMessageSize    int64          `mapstructure:"max_message_size"`
-	PingInterval      string         `mapstructure:"ping_interval"`
-	PongWait          string         `mapstructure:"pong_wait"`
-	WriteWait         string         `mapstructure:"write_wait"`
 	NonceTTL          string         `mapstructure:"nonce_ttl"`
 	CryptoProvider    string         `mapstructure:"crypto_provider"`
-	IdentityRegistry  string         `mapstructure:"identity_registry_file"`
 	EnrollmentEnabled bool           `mapstructure:"enrollment_enabled"`
 	MTLS              WebsocketMTLS  `mapstructure:"mtls"`
 	Proxy             WebsocketProxy `mapstructure:"proxy"`
@@ -192,7 +173,6 @@ type WebsocketConfig struct {
 // WebsocketMTLS configures mutual TLS for WebSocket connections.
 type WebsocketMTLS struct {
 	Enabled      bool   `mapstructure:"enabled" json:"-"`
-	CAFile       string `mapstructure:"ca_file" json:"-"`
 	CertFile     string `mapstructure:"cert_file" json:"-"`
 	KeyFile      string `mapstructure:"key_file" json:"-"`
 	ClientCAFile string `mapstructure:"client_ca_file" json:"-"`
@@ -277,11 +257,9 @@ type CronConfig struct {
 }
 
 type EncryptionConfig struct {
-	Enabled             bool   `mapstructure:"enabled"`
-	Algorithm           string `mapstructure:"algorithm"`
-	Key                 string `mapstructure:"key" json:"-"`
-	RotateKeys          bool   `mapstructure:"rotate_keys"`
-	KeyRotationInterval string `mapstructure:"key_rotation_interval"`
+	Enabled   bool   `mapstructure:"enabled"`
+	Algorithm string `mapstructure:"algorithm"`
+	Key       string `mapstructure:"key" json:"-"`
 }
 
 type SwaggerConfig struct {

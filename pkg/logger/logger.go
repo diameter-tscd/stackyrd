@@ -309,20 +309,6 @@ func (l *Logger) New(debug bool, broadcaster io.Writer) *Logger {
 	return NewWithConfig(cfg)
 }
 
-// WithOutput returns a new logger with modified output configuration
-func (l *Logger) WithOutput(output OutputConfig) *Logger {
-	cfg := l.config
-	cfg.Output = output
-	return NewWithConfig(cfg)
-}
-
-// WithQuiet returns a new logger with quiet mode enabled/disabled
-func (l *Logger) WithQuiet(quiet bool) *Logger {
-	cfg := l.config
-	cfg.Quiet = quiet
-	return NewWithConfig(cfg)
-}
-
 // Config returns the current logger configuration
 func (l *Logger) Config() LoggerConfig {
 	return l.config

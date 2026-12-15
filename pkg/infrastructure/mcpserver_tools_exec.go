@@ -35,22 +35,24 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 	if !allowShellOps && HasShellOps(cmdStr) {
 		return `{"error":"shell operators not allowed (; | & > < \n $() backticks); set mcp.exec_allow_shell_ops=true to enable shell syntax"}`, true
 	}
-	// Deny-list (always enforced) + allowlist (empty = deny all unless allowAll).
-	fields0 := strings.Fields(cmdStr)
-	binary := ""
-	if len(fields0) > 0 {
-		binary = fields0[0]
-	}
-	if binary != "" {
-		if _, ok := denyCmds[binary]; ok {
-			return marshalJSON(map[string]any{"error": "command denied: " + binary}), true
+	// Deny-list (always enforced, every token — with shell ops enabled any word
+	// can be invoked as a command) + allowlist (first word of each shell segment).
+	for _, seg := range splitShellSegments(cmdStr) {
+		toks := strings.Fields(seg)
+		if len(toks) == 0 {
+			continue
 		}
-		if len(allowed) == 0 {
-			if !allowAll {
-				return marshalJSON(map[string]any{"error": "command not allowed: allowlist empty; set mcp.exec_allow_all=true or mcp.exec_allowed_commands"}), true
+		for _, tok := range toks {
+			if _, ok := denyCmds[strings.Trim(tok, "\"'")]; ok {
+				return marshalJSON(map[string]any{"error": "command denied: " + tok}), true
 			}
-		} else if _, ok := allowed[binary]; !ok {
-			return marshalJSON(map[string]any{"error": "command not allowed: " + binary, "hint": "add to mcp.exec_allowed_commands or set mcp.exec_allow_all=true"}), true
+		}
+		if len(allowed) > 0 {
+			if _, ok := allowed[toks[0]]; !ok {
+				return marshalJSON(map[string]any{"error": "command not allowed: " + toks[0], "hint": "add to mcp.exec_allowed_commands or set mcp.exec_allow_all=true"}), true
+			}
+		} else if !allowAll {
+			return marshalJSON(map[string]any{"error": "command not allowed: allowlist empty; set mcp.exec_allow_all=true or mcp.exec_allowed_commands"}), true
 		}
 	}
 	stdinStr := argString(args, "stdin")
@@ -147,6 +149,15 @@ func (m *MCPServer) toolExec(args map[string]any) (string, bool) {
 		result["max_output"] = maxOut
 	}
 	return marshalJSON(result), exitCode != 0
+}
+
+// splitShellSegments splits a command string on shell operator characters so
+// every segment's binary can be checked against the deny/allow lists.
+func splitShellSegments(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return r == ';' || r == '|' || r == '&' || r == '<' || r == '>' ||
+			r == '\n' || r == '\r' || r == '`' || r == '$' || r == '('
+	})
 }
 
 func HasShellOps(s string) bool {

@@ -6,7 +6,7 @@ on:
       go_version:
         description: "Go version"
         required: false
-        default: "1.25.3"
+        default: "1.27.5"
         type: string
       install_deps:
         description: "Install Go dependencies"

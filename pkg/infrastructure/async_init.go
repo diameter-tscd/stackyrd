@@ -72,21 +72,13 @@ func (im *InfraInitManager) startAsyncInitialization(cfg *config.Config, logger 
 			defer im.wg.Done()
 			utils.GoSafe(im.logger, func() {
 				startTime := time.Now()
-				// Update status to initialized
-				im.updateStatus(compName, &InfraInitStatus{
-					Name:        compName,
-					Initialized: true,
-					StartTime:   startTime,
-					Duration:    time.Since(startTime),
-					Progress:    1.0,
-				})
 
 				// Perform health check with timeout so a hung component can
 				// never wedge WaitForInitialization.
 				statusCh := make(chan map[string]any, 1)
-				go func() {
+				go utils.GoSafe(im.logger, func() {
 					statusCh <- comp.GetStatus()
-				}()
+				})
 				select {
 				case status := <-statusCh:
 					if connected, ok := status["connected"].(bool); ok && connected {
@@ -97,6 +89,15 @@ func (im *InfraInitManager) startAsyncInitialization(cfg *config.Config, logger 
 				case <-time.After(10 * time.Second):
 					logger.Warn("Health check timed out", "component", compName)
 				}
+
+				// Update status to initialized, with the real measured duration.
+				im.updateStatus(compName, &InfraInitStatus{
+					Name:        compName,
+					Initialized: true,
+					StartTime:   startTime,
+					Duration:    time.Since(startTime),
+					Progress:    1.0,
+				})
 			})
 		}(name, component)
 	}

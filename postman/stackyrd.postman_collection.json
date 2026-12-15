@@ -278,7 +278,7 @@
 				},
 				{
 					"name": "Platform — Runtime config (safe subset)",
-					"description": "`GET /api/v1/config`. Returns safe blocks: app, server, services, middleware, mcp, metrics, log, audit, tracing. Secrets (auth.secret, mcp.token, DB passwords, minio keys, grafana key, encryption key) are `json:\"-\"`; response also sets `secrets_redacted: true`. Requires the API key.",
+					"description": "`GET /api/v1/config`. Returns safe blocks: app, server, services, middleware, mcp, metrics, log, audit, tracing. Secrets (auth.secret, mcp.token, DB passwords, minio keys, grafana key, encryption key) are `json:\"-\"`; response also sets `secrets_redacted: true`. Auth: with `auth.type=apikey` (default) the global API-key middleware requires the API key; with `auth.type=jwt` a valid **admin** JWT is required; with no auth configured the endpoint refuses with `403 FORBIDDEN`.",
 					"request": {
 						"method": "GET",
 						"header": [
@@ -364,7 +364,7 @@
 				},
 				{
 					"name": "Platform — Config without API key (401 negative)",
-					"description": "`GET /api/v1/config` with request-level `noauth` (overrides collection Bearer). API-key middleware must reject with `401 UNAUTHORIZED`.",
+					"description": "`GET /api/v1/config` with request-level `noauth` (overrides collection Bearer). With `auth.type=apikey` (default) the API-key middleware must reject with `401 UNAUTHORIZED`; if `auth.type` is unset entirely the endpoint refuses with `403 FORBIDDEN`.",
 					"request": {
 						"method": "GET",
 						"header": [

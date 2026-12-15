@@ -13,7 +13,6 @@
 
 | Package | Feature |
 |---------|---------|
-| `pkg/resilience` | Circuit breakers and retry/timeout helpers |
 | `pkg/websocket` | Hub‑based real‑time communication |
 | `pkg/metrics` | Prometheus metrics collection |
 | `pkg/webhook` | HTTP webhook client & server |

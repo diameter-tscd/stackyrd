@@ -1,6 +1,6 @@
 # Metrics
 
-Prometheus metrics via `pkg/metrics`.
+Metrics via `pkg/metrics`.
 
 ```go
 m := metrics.GetMetrics()

@@ -2,14 +2,31 @@
 
 Package: `scripts/internal/init` (`package init`, imported aliased as `initcmd` in `scripts/main.go`). One file: `init.go`. Tests: `init_test.go` (stdlib `testing` only).
 
+Package: `scripts/internal/init` (`package init`, imported aliased as `initcmd` in `scripts/main.go`). Files: `init.go` (rename + onboarding), `create.go` (template clone). Tests: `init_test.go` (stdlib `testing` only).
+
 ## What it does
 
-1. **Rename** the project (`stackyrd` → new name): module paths, Go imports, `app.name`, log filename, binary/docker names, service templates, k8s/compose manifests.
-2. **Onboarding menu** (numbered loop): app build, docker build, pkg install, config-derived package recommendations, swagger, rename-again, exit. Menu actions re-exec the `yrd` binary (`os.Executable` + stdio wired) so each tool keeps its own `flag` set — never call other `Run()` in-process (global `flag.CommandLine` would panic on redefined flags).
+1. **Create New Project** (when no project found): prompts to download the stackyrd template zip and extracts it, then continues with rename (see below).
+2. **Rename** the project (`stackyrd` → new name): module paths, Go imports, `app.name`, log filename, binary/docker names, service templates, k8s/compose manifests.
+3. **Onboarding menu** (numbered loop): app build, docker build, pkg install, config-derived package recommendations, swagger, rename-again, exit. Menu actions re-exec the `yrd` binary (`os.Executable` + stdio wired) so each tool keeps its own `flag` set — never call other `Run()` in-process (global `flag.CommandLine` would panic on redefined flags).
 
 ## Flags
 
-`-name` (skip prompt), `-module` (default `<name>`), `-yes` (needs `-name`), `-dry-run` (preview, no writes), `-skip-rename` (menu only), `-verbose`.
+`-name` (skip prompt; also names the clone folder for a fresh template), `-module` (default `<name>`), `-yes` (needs `-name`; auto-confirms template clone in non-interactive mode), `-dry-run` (preview, no writes), `-skip-rename` (menu only), `-verbose`.
+
+## Create New Project (`create.go`)
+
+Triggered in `Run()` when `findProjectRoot()` fails (no `cmd/app/main.go` up the tree):
+
+- Interactive: `[PROMPT] Create New Project (downloads the stackyrd template from GitHub)? (y/N)`. Non-interactive: `-yes -name <name>` auto-confirms.
+- Downloads `https://github.com/diameter-tscd/stackyrd/archive/refs/heads/master.zip` over HTTPS (`templateURL()` — built from `legacyName` fragments so a self-rename repoints it to the renamed repo). Streams to a temp file, removed on any failure.
+- Extraction: strips the archive root folder (`stripZipTop`), never overwrites (`dirIsEmpty` decides placement):
+  - cwd empty (ignoring `.DS_Store`/`Thumbs.db`/`.localized`) → extract into cwd.
+  - cwd has files → extract into `cwd/<name>/` (created; refuses if it already exists; rollback removes it if download/extract fails).
+- Zip-slip defense (`safeExtractPath`): rejects absolute paths, volume names, backslash separators, and any `..` path segment; enforces the dest prefix.
+- The chosen name is passed to the rename step (`*nameFlag`), so flow is: prompt → download → extract → rename → onboarding menu.
+
+Tests cover `stripZipTop`, `safeExtractPath` (zip-slip), `dirIsEmpty`, `templateURL`, and `extractZip` with a synthesized archive containing traversal entries.
 
 ## Rename rules (ordered, longest first)
 

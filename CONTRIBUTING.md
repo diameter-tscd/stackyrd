@@ -30,7 +30,7 @@ Thank you for taking the time to contribute! This document sets out the ground r
 - **Go 1.27.5** — [download](https://go.dev/dl/)
 - **Docker + Docker Compose** — for the dev environment stack
 - **Git** — for version control
-- Optional: `garble` (`go install mvdan.cc/garble@latest`) — for obfuscated builds
+- Optional: obfuscated builds via `./scripts/yrd build -garble` (tool auto-installed on demand)
 
 ### Clone the Repository
 
@@ -83,19 +83,19 @@ This starts Redis, PostgreSQL, Kafka, MongoDB, Grafana, MinIO, and the stackyrd 
 ```
 stackyrd/
 ├── cmd/app/                          # Entry point, CLI flags, bootstrap
-├── config/                           # Config structs & Viper setup
+├── config/                           # Config structs & loading
 ├── internal/
 │   ├── middleware/                    # HTTP middleware (auto-registered via init())
-│   └── server/                        # Gin server, health endpoints, graceful shutdown
+│   └── server/                        # HTTP server, health endpoints, graceful shutdown
 ├── internal/services/modules/         # Business logic services (auto-discovered)
 ├── pkg/
 │   ├── interfaces/                    # Core interfaces (Service, etc.)
 │   ├── registry/                      # Service registry & DI container
 │   ├── infrastructure/                # Infrastructure components (auto-registered)
-│   ├── logger/                        # Structured logger (zerolog)
+│   ├── logger/                        # Structured logger
 │   ├── response/                      # API response helpers
 │   ├── request/                       # Request binding & validation
-│   ├── tui/                           # Terminal UI (bubbletea + lipgloss)
+│   ├── tui/                           # Terminal UI
 │   ├── metrics/                       # Prometheus metrics
 │   ├── pagination/                    # Cursor-based pagination
 │   ├── caching/                       # Redis-backed cache abstraction
@@ -160,7 +160,7 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 feat(users): add forgot-password endpoint
 fix(middleware): prevent panic on nil auth config
-chore(deps): update gin to v1.10.1
+chore(deps): update dependencies
 docs(services): add multi-tenant service docs
 test(cache): cover expired key eviction path
 ```
@@ -203,7 +203,7 @@ type Service interface {
     WireName() string
     Enabled() bool
     Endpoints() []string
-    RegisterRoutes(g *gin.RouterGroup)
+    RegisterRoutes(g *echo.Group)
     Get() interface{}
 }
 ```
@@ -213,7 +213,7 @@ type Service interface {
 ## Adding New Middleware
 
 1. Create `internal/middleware/{name}.go`.
-2. Export a factory: `func(cfg *config.Config, logger *logger.Logger) (gin.HandlerFunc, error)`.
+2. Export a factory: `func(cfg *config.Config, logger *logger.Logger) (echo.MiddlewareFunc, error)`.
 3. Register via `init()`:
 
 ```go
@@ -252,7 +252,7 @@ type InfrastructureComponent interface {
 
 ## Testing
 
-- The test framework is **testify** + `httptest` + Gin test mode.
+- The test stack is **testify** + `httptest` + app test mode.
 - Test helpers live in `pkg/testing/helpers.go`: `NewTestContext`, `AssertStatus`, `AssertJSON`, `ParseResponse`.
 - Place integration tests under `tests/services/` and unit tests under `tests/infrastructure/`.
 - CI runs `go test -v ./...` on every push and PR.

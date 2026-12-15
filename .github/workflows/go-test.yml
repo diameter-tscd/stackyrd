@@ -104,6 +104,15 @@ jobs:
         if: hashFiles('go.mod') != ''
         run: go build -v ./cmd/app/
 
+      - name: Enforce tests/ location
+        run: |
+          offenders=$(find . -name '*_test.go' -not -path './tests/*' -not -path './scripts/*' -not -path './.git/*' -not -path './vendor/*')
+          if [ -n "$offenders" ]; then
+            echo "Test files must live under tests/ (scripts/ is a standalone module):"
+            echo "$offenders"
+            exit 1
+          fi
+
       - name: Test
         if: hashFiles('go.mod') != ''
         env:

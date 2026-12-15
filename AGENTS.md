@@ -1,7 +1,7 @@
 # stackyrd
 
 **Language:** Go 1.27.5 — **Module:** `github.com/diameter-tscd/stackyrd`
-**Purpose:** Modular service framework built on Echo v4 with auto-discovered services, middleware, and infrastructure.
+**Purpose:** Modular service framework with auto-discovered services, middleware, and infrastructure.
 
 ## Quick Reference
 
@@ -10,7 +10,7 @@ go mod download         # Install deps
 go run cmd/app/main.go  # Run (needs config.yaml in CWD)
 go test ./...           # All tests
 docker compose up       # Full dev stack (Redis, PG, Kafka, Mongo, Grafana, MinIO)
-./scripts/yrd init # Rename project + onboarding menu (build, docker, pkg, swagger)
+./scripts/yrd init # Create new project from template (non-project dir) + rename + onboarding menu
 ./scripts/yrd build # Build server binary (output: dist/stackyrd)
 ./scripts/yrd doctor # Check config, secrets, ports, and enabled backends
 ```
@@ -34,26 +34,26 @@ docker compose up       # Full dev stack (Redis, PG, Kafka, Mongo, Grafana, MinI
 
 ```
 cmd/app/           # Entry point, CLI flags, bootstrap
-config/            # Viper config structs (config.yaml is source of truth)
+config/            # Config structs (config.yaml is source of truth)
 internal/
   middleware/      # HTTP middleware (auto-registered via init())
-  server/          # Echo server, health endpoints, graceful shutdown
+  server/          # HTTP server, health endpoints, graceful shutdown
   services/modules/ # Business logic services
 pkg/
   assets/          # Embedded assets (banner.txt)
   interfaces/      # Service interface
   registry/        # Service factory registry, DI container
   infrastructure/  # Redis, PG, Mongo, Kafka, MinIO, Grafana, Cron, etc.
-  logger/          # Zerolog structured logging
+  logger/          # Structured logging
   response/        # API response helpers
   request/         # Request binding/validation
-  tui/             # Bubbletea terminal UI
+  tui/             # Terminal UI
   metrics/         # Prometheus
   cache/           # In-memory generic cache with TTL
   utils/           # System, HTTP, IO, image, broadcast
   websocket/       # WebSocket handler
 scripts/           # Standalone CLI module (build/service/pkg/swagger/docker), independent go.mod
-tests/             # Integration tests (mirrors src layout)
+tests/             # Integration tests (mirrors src layout) — ONLY location for *_test.go files (CI-enforced; scripts/ module excepted)
 docs/              # Auto-generated Swagger
 docs_wiki/         # Hand-written docs (update README.md TOC when changed)
 deployments/       # K8s manifests
@@ -61,7 +61,7 @@ deployments/       # K8s manifests
 
 ## Config
 
-`config.yaml` at repo root. Loaded via Viper (YAML + env overrides). Struct in `config/config.go` with typed sections: `App`, `Server`, `Services`, `Middleware`, `Auth`, `Redis`, `Kafka`, `Postgres`, `Mongo`, `Grafana`, `Minio`, `Cron`, `Encryption`.
+`config.yaml` at repo root. Loaded from YAML with env overrides. Struct in `config/config.go` with typed sections: `App`, `Server`, `Services`, `Middleware`, `Auth`, `Redis`, `Kafka`, `Postgres`, `Mongo`, `Grafana`, `Minio`, `Cron`, `Encryption`.
 
 **Never commit secrets in config.yaml** — use env vars in production.
 

@@ -12,7 +12,7 @@
 </div>
 <br>
 
-**stackyrd** is an open-source, modular service framework for Go built on [Echo](https://github.com/labstack/echo). It provides a layered architecture with auto-discovered services, middleware, and infrastructure components - so you can focus on business logic while the framework handles wiring, observability, and lifecycle.
+**stackyrd** is an open-source, modular service framework for Go. It provides a layered architecture with auto-discovered services, middleware, and infrastructure components - so you can focus on business logic while the framework handles wiring, observability, and lifecycle.
 
 ### Core Architecture
 
@@ -21,7 +21,7 @@
 | **Services** | Business logic modules auto-registered via `init()`, toggled via config |
 | **Middleware** | Pluggable HTTP middleware chain (JWT, CORS, rate-limit, audit, security headers) |
 | **Infrastructure** | Managed clients for Redis, PostgreSQL, Kafka, MongoDB, MinIO, Grafana - with async init and health checks |
-| **TUI / Console** | Interactive bubbletea dashboard or console fallback |
+| **TUI / Console** | Interactive terminal dashboard or console fallback |
 
 ### What you can build
 
@@ -54,7 +54,7 @@ go run cmd/app/main.go
 ./scripts/yrd docker     # docker builder
 ./scripts/yrd build      # compile app
 ./scripts/yrd doctor     # config/connectivity diagnostics
-
+./scripts/yrd init       # rename project + onboarding
 ```
 
 ## Preview
@@ -63,7 +63,17 @@ go run cmd/app/main.go
 
 ## Documentation
 
-- **[Full Documentation](docs_wiki/)** - Comprehensive guides and references
+Guides and reference live in [docs_wiki/](docs_wiki/):
+
+| Guide | Description |
+|-------|-------------|
+| [Getting Started](docs_wiki/GETTING_STARTED.md) | Install, run, configure; first service |
+| [Architecture](docs_wiki/ARCHITECTURE.md) | Project layout, boot sequence, request flow |
+| [Development Guide](docs_wiki/DEVELOPMENT.md) | Add services, middleware, infrastructure |
+| [Security](docs_wiki/SECURITY.md) | Auth, CORS, rate limiting, secrets |
+| [Troubleshooting](docs_wiki/TROUBLESHOOTING.md) | Common issues, health endpoints, tracing |
+
+- **[Full Documentation](docs_wiki/)** - All guides and references
 - **[Contributing Guide](CONTRIBUTING.md)** - Development workflow and guidelines
 
 ## License
